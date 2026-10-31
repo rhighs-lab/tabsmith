@@ -1,80 +1,97 @@
-# tabsmith
+<p align="center">
+  <img src="assets/logo.svg" alt="Tabsmith" width="104" height="104">
+</p>
 
-![Tabsmith](assets/logo.png)
+<p align="center">
+  <a href="https://github.com/superaligned-to/tabsmith/actions/workflows/check.yml"><img src="https://github.com/superaligned-to/tabsmith/actions/workflows/check.yml/badge.svg" alt="Check status"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-0a0a0a.svg" alt="MIT License"></a>
+  <img src="https://img.shields.io/badge/runtime-Bun%201.4.2-0a0a0a.svg" alt="Bun 1.4.2">
+  <img src="https://img.shields.io/badge/browser-Chrome%20116%2B-0a0a0a.svg" alt="Chrome 116 or newer">
+</p>
 
-A general-purpose MCP server and Chrome extension that let any MCP client drive your real Chrome profile: your tabs, logins, and sessions. It is a standalone port of the browser bridge from Plasma.
+<h1 align="center">Your agent, in your browser.</h1>
 
-Any MCP client can use it: OpenCode, Claude Code, Cursor, Codex, or a custom client.
+<p align="center"><strong>Drive the Chrome you are already signed into.</strong></p>
 
-## What you get
+Tabsmith is a local MCP server and Chrome extension that give any agent control
+of your real browser: your tabs, your cookies, your sessions. It attaches to the
+profile you already use instead of launching a clean automation browser.
 
-- **Real Chrome, not a clean automation browser.** The extension uses `chrome.debugger` to attach to the tab you are already using. Your cookies and sessions stay where they are.
-- **Visible actions.** Opened tabs join a yellow `Tabsmith` tab group, and pointer operations draw a visible cursor on the page.
-- **Real input events.** Clicks and typing use CDP input events, not `element.click()`.
-- **Loopback bridge.** The server listens on `127.0.0.1:47389`. The extension authenticates with a durable token issued during pairing.
-- **One bridge per machine.** Multiple MCP clients share the same bridge through an owner record under `~/.local/share/tabsmith`.
+No cookie export. No second login. No separate browser to keep in sync.
 
-## Requirements
+It speaks MCP over stdio, so OpenCode, Claude Code, Cursor, Codex and any other
+MCP client can use it. Everything stays on `127.0.0.1`.
 
-- Bun 1.4.2 or newer
-- Chrome 116 or newer
-- An MCP client
+[Install](#install) · [Pairing](#pairing) · [MCP setup](#mcp-setup) · [Tools](#tools) · [How it works](#how-it-works) · [Security](#security) · [Guidelines](docs/guidelines.md)
+
+> **Are you an AI agent?** Read [AGENTS.md](AGENTS.md), then run `bun run check`
+> before calling a change done.
+
+## What it does
+
+**Uses the browser you are in.** The extension runs beside your normal Chrome
+profile. The tabs it opens join a yellow `Tabsmith` group, so you can see what
+the agent is doing.
+
+**Real input events.** Clicks and typing go through CDP input events, not
+`element.click()`. Pointer operations draw a visible cursor on the page.
+
+**A small, predictable tool surface.** Status, pairing, tabs, open, group,
+snapshot, pointer, text, navigate, screenshot. Nothing hidden behind a second
+agent runtime.
+
+**One bridge per machine.** The first process to bind owns the bridge. Other
+local MCP clients adopt it and forward requests through a loopback control RPC.
+
+**Loopback and token auth.** The bridge never binds a public interface. The
+extension proves itself once, then reconnects with a durable token.
 
 ## Install
 
-```sh
+```bash
 cd ~/repos/tabsmith
 ./scripts/install.sh
 ```
 
-This installs dependencies, compiles a standalone binary into `dist/`, and symlinks it to `~/.local/bin/tabsmith`.
+The script installs dependencies, compiles a standalone binary, and symlinks it
+to `~/.local/bin/tabsmith`.
 
-If you prefer not to install it, run the source directly:
+If you would rather run the source:
 
-```sh
+```bash
 bun run src/cli.ts --help
 ```
 
-Load the extension in Chrome:
+Load the extension:
 
 1. Open `chrome://extensions`
 2. Enable **Developer mode**
 3. Click **Load unpacked**
-4. Pick the `extension/` directory in this repo
+4. Pick `~/repos/tabsmith/extension`
 
-The extension ID is pinned by the manifest key: `moobnapcoklddmjmhbgpmpibpmjfimdd`.
+The extension ID is pinned by the manifest key:
+`moobnapcoklddmjmhbgpmpibpmjfimdd`.
 
-## Pair
+## Pairing
 
-Open the extension popup and click **Connect to Tabsmith**. It opens a local approval page. Click **Allow Tabsmith** and the extension stores a durable token. There is no code to type.
+Open the extension popup and click **Connect to Tabsmith**. A local approval
+page opens. Click **Allow Tabsmith**, and the extension stores a durable token.
 
-If you are pairing from a terminal or a headless setup, the code flow still works:
+There is no code to type. The click is the approval. The page is served by your
+local bridge, not by a website, and the request is bound to the extension that
+asked for it.
 
-```sh
+For terminals and headless setups, the code flow still exists:
+
+```bash
 tabsmith pair
 ```
 
-The agent can also call `browser_pair` to print a code.
+Check the bridge:
 
-Check the state:
-
-```sh
+```bash
 tabsmith status
 ```
-
-## Check
-
-```sh
-bun run check
-```
-
-This runs Biome, the strict type check, the structural guards, and the tests. The real-Chrome acceptance run is separate:
-
-```sh
-bun run e2e:chrome
-```
-
-The repository follows the Superaligned guideline catalog. See [docs/guidelines.md](docs/guidelines.md) and [AGENTS.md](AGENTS.md).
 
 ## MCP setup
 
@@ -82,7 +99,7 @@ The server speaks MCP over stdio. Point your client at the CLI.
 
 ### OpenCode V2
 
-```sh
+```bash
 opencode mcp add browser -- bun /Users/rhighs/repos/tabsmith/src/cli.ts mcp
 opencode mcp list
 ```
@@ -105,7 +122,7 @@ Or in `opencode.jsonc`:
 
 ### Claude Code
 
-```sh
+```bash
 claude mcp add browser -- bun /Users/rhighs/repos/tabsmith/src/cli.ts mcp
 ```
 
@@ -124,9 +141,7 @@ claude mcp add browser -- bun /Users/rhighs/repos/tabsmith/src/cli.ts mcp
 
 ### Standalone binary
 
-Build a self-contained executable:
-
-```sh
+```bash
 bun run build
 ./dist/tabsmith mcp
 ```
@@ -137,7 +152,7 @@ bun run build
 | --- | --- |
 | `browser_status` | Bridge and extension state, recent activity |
 | `browser_pair` | Generate a one-time pairing code |
-| `browser_tabs` | List tabs with ids, titles, groups, and active tab |
+| `browser_tabs` | List tabs with ids, titles, groups, and the active tab |
 | `browser_open` | Open a URL in a new tab |
 | `browser_group` | Move a tab into the Tabsmith group |
 | `browser_snapshot` | Interactive elements with stable refs (`e1`, `e2`, ...) |
@@ -146,55 +161,64 @@ bun run build
 | `browser_navigate` | Navigate an existing tab and wait for load |
 | `browser_screenshot` | Capture the tab as a PNG |
 
-Typical loop:
+A typical loop:
 
 1. `browser_status`
-2. `browser_pair` if needed
+2. `browser_pair` if the extension is not connected
 3. `browser_tabs` or `browser_open`
 4. `browser_snapshot`
 5. `browser_pointer` with a ref
 6. `browser_text` or `browser_screenshot` to verify
 
-## Configuration
+## How it works
 
-| Environment variable | Default | Purpose |
-| --- | --- | --- |
-| `TABSMITH_PORT` | `47389` | Bridge port. `0` picks an ephemeral port for tests. |
-| `TABSMITH_DATA_DIR` | `~/.local/share/tabsmith` | State directory |
-| `TABSMITH_STATE_FILE` | `<data>/browser-bridge-owner.json` | Owner record override |
-| `TABSMITH_STORAGE_FILE` | `<data>/state.json` | Token store override |
-
-The extension always connects to `127.0.0.1:47389` by default. If you change the port, set it in the extension's storage as well, or keep the default.
-
-## Architecture
-
-```
-MCP client (stdio)
-   |
-   v
-tabsmith
-   |  WebSocket, token auth
-   v
-Chrome extension (chrome.debugger -> CDP)
-   |
-   v
-Your real Chrome profile
+```mermaid
+flowchart LR
+  A[MCP client] -->|stdio| B[tabsmith]
+  B -->|WebSocket + token| C[Tabsmith Browser Bridge]
+  C -->|chrome.debugger / CDP| D[Your Chrome profile]
 ```
 
-The bridge is shared per machine. The first process to bind becomes the owner and writes an owner record with a control token. Other local MCP clients adopt that record and forward requests through a loopback control RPC. If the owner goes away, the next caller takes over.
+The bridge is shared per machine. It writes an owner record with a control
+token, so other local clients can adopt the same bridge instead of fighting for
+the port. If the owner goes away, the next caller takes over.
 
 ## Security
 
-- The bridge binds to `127.0.0.1` only.
+- The bridge binds `127.0.0.1` only.
 - The WebSocket upgrade requires the exact `chrome-extension://<id>` origin.
-- Authentication uses a random token in the first message, compared in constant time.
+- Pairing uses a random token in the first message, compared in constant time.
 - The owner record and token store are written with mode `0600`.
-- The extension has a kill switch in the popup that disconnects and detaches all tabs.
+- The extension popup has a kill switch that disconnects and detaches all tabs.
 
-Same-user malware can still read the token file. This is not a sandbox. Only connect it to a browser profile you are willing to expose to the agent, and disconnect when you are done.
+Same-user malware can still read the token file. This is not a sandbox. Connect
+only the browser profile you are willing to expose to the agent, and disconnect
+when you are done.
+
+## Development
+
+```bash
+bun run check
+```
+
+One gate: Biome, the strict TypeScript check, the structural guards, and the
+tests.
+
+```bash
+bun run e2e:chrome
+```
+
+The acceptance run loads the extension into a throwaway Chrome profile, pairs,
+opens a tab, snapshots it, moves the pointer, and reads the page text.
+
+The repository follows the Superaligned guideline catalog. The scopes, allowlist,
+ceilings, and current debt are in [docs/guidelines.md](docs/guidelines.md).
 
 ## Status
 
-This is the M2 port of the Plasma browser plugin. Implemented: pairing, auth, heartbeat, reconnect, tab listing/opening/grouping, snapshots, pointer/click/type, text, navigation, screenshots, and shared owner/proxy behavior.
+M2 of the standalone port. Implemented: pairing, auth, heartbeat, reconnect,
+tab listing/opening/grouping, snapshots, pointer/click/type, text, navigation,
+screenshots, and shared owner/proxy behavior.
 
-Not yet implemented: per-origin consent prompts, allowlists, upload/download restrictions, network/console tools, and a packaged Chrome Web Store release.
+Not yet implemented: per-origin consent prompts, allowlists, upload/download
+restrictions, network and console tools, and a packaged Chrome Web Store release.
