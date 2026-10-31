@@ -13,6 +13,7 @@ This repository applies the Superaligned guideline catalog from `~/repos/guideli
 | MCP stdout reserved | local invariant | `scripts/guards.ts` |
 | Schema boundary | `GEN-TS-001` | `scripts/guards.ts` allows zod only in `src/server.ts` |
 | Unsafe type patterns | `GEN-TS-003` | `scripts/guards.ts` refuses `any`, forced casts, non-null assertions, empty catches |
+| Comments | `GEN-CS-001`, `GEN-CS-002` | `scripts/guards.ts` refuses commented-out code, section banners, and more than 80 comment lines per file, and requires the security rationale comments |
 | Numeric ceilings | `GEN-EP-006` | `scripts/guards.ts`: 600 source lines, 600 extension lines, 4 runtime dependencies |
 | Tool surface parity | `GEN-EP-012` | `scripts/guards.ts` requires the full unique tool set |
 | Brand and icons | local invariant | `scripts/guards.ts` |

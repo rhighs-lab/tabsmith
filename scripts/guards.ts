@@ -13,6 +13,7 @@ const result = (errors: string[]): GuardResult => ({ ok: errors.length === 0, er
 export const MAX_SOURCE_LINES = 600
 export const MAX_EXTENSION_LINES = 600
 export const MAX_RUNTIME_DEPENDENCIES = 4
+export const MAX_COMMENT_LINES = 80
 
 const entries = (files: Files, predicate: (file: string) => boolean) =>
   [...files.entries()].filter(([file]) => predicate(file))
@@ -102,6 +103,47 @@ export function checkUnsafePatterns(files: Files): GuardResult {
     for (const [pattern, label] of banned) {
       if (pattern.test(content)) errors.push(`${file} contains a banned ${label}`)
     }
+  }
+  return result(errors)
+}
+
+export function checkComments(files: Files): GuardResult {
+  const errors: string[] = []
+  for (const [file, content] of entries(files, (file) => /^(src|scripts)\//.test(file))) {
+    let commentLines = 0
+    let inBlock = false
+    for (const line of content.split("\n")) {
+      if (inBlock) {
+        commentLines += 1
+        if (line.includes("*/")) inBlock = false
+        continue
+      }
+      if (/^\s*\/\*/.test(line)) {
+        commentLines += 1
+        if (!line.includes("*/")) inBlock = true
+        continue
+      }
+      if (/^\s*\/\//.test(line)) {
+        commentLines += 1
+        if (/^\s*\/\/\s*[-=]{3,}/.test(line)) errors.push(`${file} uses a section banner comment`)
+        if (
+          /^\s*\/\/\s*(const|let|var|function|class|import|export|return|if|for|while|await)\b/.test(
+            line,
+          )
+        ) {
+          errors.push(`${file} contains commented-out code`)
+        }
+      }
+    }
+    if (commentLines > MAX_COMMENT_LINES) {
+      errors.push(`${file}: ${commentLines} comment lines exceeds the ${MAX_COMMENT_LINES} ceiling`)
+    }
+  }
+  if (!files.get("src/bridge.ts")?.includes("Constant-time")) {
+    errors.push("src/bridge.ts must keep the constant-time token comparison rationale")
+  }
+  if (!files.get("src/server.ts")?.includes("MCP owns stdout")) {
+    errors.push("src/server.ts must state why runtime logging goes to stderr")
   }
   return result(errors)
 }
@@ -209,6 +251,7 @@ const main = async () => {
     ["stdout", checkStdout(files)],
     ["zod boundary", checkZodBoundary(files)],
     ["unsafe patterns", checkUnsafePatterns(files)],
+    ["comments", checkComments(files)],
     ["ceilings", checkCeilings(files, dependencies)],
     ["tool surface", checkToolSurface(files)],
     ["brand", checkBrand(files)],

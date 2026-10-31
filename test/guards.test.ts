@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import {
   checkBrand,
   checkCeilings,
+  checkComments,
   checkLoopback,
   checkStdout,
   checkToolSurface,
@@ -25,7 +26,10 @@ const tools = [
 
 const base = (): Map<string, string> =>
   new Map([
-    ["src/bridge.ts", 'hostname: "127.0.0.1"\nurl.pathname === "/ws"\n'],
+    [
+      "src/bridge.ts",
+      'hostname: "127.0.0.1"\nurl.pathname === "/ws"\n/** Constant-time comparison over equal-length digests. */\n',
+    ],
     ["src/channel.ts", "console.error('x')\n"],
     ["src/config.ts", "export const x = 1\n"],
     ["src/discovery.ts", "export const x = 1\n"],
@@ -35,7 +39,7 @@ const base = (): Map<string, string> =>
     ["src/cli.ts", "console.log('x')\n"],
     [
       "src/server.ts",
-      `import { z } from "zod"\nconsole.error("x")\n${tools.map((name) => `server.registerTool("${name}"`).join("\n")}`,
+      `import { z } from "zod"\nconsole.error("x")\n// MCP owns stdout; every runtime log goes to stderr.\n${tools.map((name) => `server.registerTool("${name}"`).join("\n")}`,
     ],
     [
       "extension/manifest.json",
@@ -80,6 +84,14 @@ describe("guards", () => {
     expect(checkUnsafePatterns(base()).ok).toBe(true)
     expect(checkUnsafePatterns(withFile("src/tools.ts", "const x: any = 1")).ok).toBe(false)
     expect(checkUnsafePatterns(withFile("src/tools.ts", "value as unknown as string")).ok).toBe(
+      false,
+    )
+  })
+
+  test("comments are earned and bounded", () => {
+    expect(checkComments(base()).ok).toBe(true)
+    expect(checkComments(withFile("src/tools.ts", "// const x = 1")).ok).toBe(false)
+    expect(checkComments(withFile("src/tools.ts", "// ---------- helpers ----------")).ok).toBe(
       false,
     )
   })

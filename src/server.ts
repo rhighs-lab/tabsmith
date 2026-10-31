@@ -12,6 +12,7 @@ const TOKEN_KEY = "extension-token"
 
 const asResult = (result: ToolResult) => ({ content: result.content })
 
+// MCP owns stdout; every runtime log goes to stderr.
 const log = (message: string) => console.error(`[tabsmith] ${message}`)
 
 export async function start(): Promise<void> {

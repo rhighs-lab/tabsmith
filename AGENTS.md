@@ -45,6 +45,7 @@ Do not call a change done on a subset of the gate.
 - `zod` is allowed only at the MCP SDK boundary in `src/server.ts` (`GEN-TS-001` allowlist). Do not import another schema library.
 - Keep the runtime dependency count at or below 4. Raise the ceiling in this file when it changes.
 - Keep source files at or below 600 lines and extension files at or below 600 lines.
+- Comments explain why, not what. Do not add section banners, commented-out code, or step narration. The guard caps comment lines at 80 per file and requires the security rationale comments.
 - The extension is `Tabsmith Browser Bridge`. Do not reintroduce old product names.
 
 ## Known debt
