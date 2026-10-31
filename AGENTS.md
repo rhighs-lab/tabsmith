@@ -1,0 +1,53 @@
+# AGENTS.md
+
+Tabsmith follows the Superaligned guideline catalog at `~/repos/guidelines`. Pull it before a change that touches standards:
+
+```sh
+git -C ~/repos/guidelines pull --ff-only
+```
+
+## Scopes adopted
+
+- `general/code-style`
+- `general/engineering-practices`
+- `general/typescript`
+- `general/writing`
+- `general/workflow`
+
+Where a runtime-specific rule conflicts with a general one, the stricter rule wins. Cite rule IDs in review comments.
+
+## Gate
+
+```sh
+bun run check
+```
+
+That runs Biome, the strict type check, the structural guards, and the test suite. The real-Chrome acceptance run is separate:
+
+```sh
+bun run e2e:chrome
+```
+
+Do not call a change done on a subset of the gate.
+
+## Workflow choices
+
+- Flakes (`GEN-WF-001`): rerun the failing test alone; record the test, date, and run. Never skip or retry it silently.
+- Gate (`GEN-WF-002`): run the full gate on the merging commit.
+- Branches (`GEN-WF-003`): work on `main` for single-theme changes; use a branch when a change spans multiple concerns.
+- Reviews (`GEN-WF-004`): grade every finding as blocker, major, minor, or note.
+
+## Repository rules
+
+- The bridge binds `127.0.0.1` only. Never add a wildcard bind.
+- Pairing is required. The extension origin is pinned. Do not add a URL-parameter bypass.
+- MCP owns stdout. Runtime logging goes to stderr; only `src/cli.ts` writes human output to stdout.
+- `zod` is allowed only at the MCP SDK boundary in `src/server.ts` (`GEN-TS-001` allowlist). Do not import another schema library.
+- Keep the runtime dependency count at or below 4. Raise the ceiling in this file when it changes.
+- Keep source files at or below 600 lines and extension files at or below 600 lines.
+- The extension is `Tabsmith Browser Bridge`. Do not reintroduce old product names.
+
+## Known debt
+
+- `GEN-TS-002`: the bridge and channel still use promises for expected failures and resource lifetimes. Exit condition: migrate `src/bridge.ts` and `src/channel.ts` to Effect, with tagged errors and one edge runner in `src/server.ts`.
+- `GEN-TS-001`: `zod` is retained because the MCP SDK declares tool inputs with zod. Adapt the Effect Schema at the edge when the Effect migration lands.

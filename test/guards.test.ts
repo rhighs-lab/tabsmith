@@ -1,0 +1,108 @@
+import { describe, expect, test } from "bun:test"
+import {
+  checkBrand,
+  checkCeilings,
+  checkLoopback,
+  checkStdout,
+  checkToolSurface,
+  checkUnsafePatterns,
+  checkZodBoundary,
+  MAX_SOURCE_LINES,
+} from "../scripts/guards.ts"
+
+const tools = [
+  "browser_status",
+  "browser_pair",
+  "browser_tabs",
+  "browser_open",
+  "browser_group",
+  "browser_snapshot",
+  "browser_pointer",
+  "browser_text",
+  "browser_navigate",
+  "browser_screenshot",
+]
+
+const base = (): Map<string, string> =>
+  new Map([
+    ["src/bridge.ts", 'hostname: "127.0.0.1"\nurl.pathname === "/ws"\n'],
+    ["src/channel.ts", "console.error('x')\n"],
+    ["src/config.ts", "export const x = 1\n"],
+    ["src/discovery.ts", "export const x = 1\n"],
+    ["src/server.ts", 'import { z } from "zod"\nconsole.error("x")\n'],
+    ["src/storage.ts", "writeFile(file, data, { mode: 0o600 })\n"],
+    ["src/tools.ts", "export const x = 1\n"],
+    ["src/cli.ts", "console.log('x')\n"],
+    [
+      "src/server.ts",
+      `import { z } from "zod"\nconsole.error("x")\n${tools.map((name) => `server.registerTool("${name}"`).join("\n")}`,
+    ],
+    [
+      "extension/manifest.json",
+      JSON.stringify({
+        name: "Tabsmith Browser Bridge",
+        icons: {
+          "16": "icons/icon-16.png",
+          "32": "icons/icon-32.png",
+          "48": "icons/icon-48.png",
+          "128": "icons/icon-128.png",
+        },
+      }),
+    ],
+    ["extension/background.js", "const name = 'tabsmith'\n"],
+  ])
+
+const withFile = (file: string, content: string) => {
+  const files = base()
+  files.set(file, content)
+  return files
+}
+
+describe("guards", () => {
+  test("loopback requires the loopback bind and rejects wildcard binds", () => {
+    expect(checkLoopback(base()).ok).toBe(true)
+    expect(checkLoopback(withFile("src/bridge.ts", 'hostname: "0.0.0.0"')).ok).toBe(false)
+  })
+
+  test("stdout keeps MCP stdout clean", () => {
+    expect(checkStdout(base()).ok).toBe(true)
+    expect(checkStdout(withFile("src/server.ts", "console.log('x')\nconsole.error('y')")).ok).toBe(
+      false,
+    )
+  })
+
+  test("zod is allowlisted only at the MCP boundary", () => {
+    expect(checkZodBoundary(base()).ok).toBe(true)
+    expect(checkZodBoundary(withFile("src/bridge.ts", 'import { z } from "zod"')).ok).toBe(false)
+  })
+
+  test("unsafe patterns are refused", () => {
+    expect(checkUnsafePatterns(base()).ok).toBe(true)
+    expect(checkUnsafePatterns(withFile("src/tools.ts", "const x: any = 1")).ok).toBe(false)
+    expect(checkUnsafePatterns(withFile("src/tools.ts", "value as unknown as string")).ok).toBe(
+      false,
+    )
+  })
+
+  test("ceilings fail a file over the line limit", () => {
+    const long = `${"x\n".repeat(MAX_SOURCE_LINES + 1)}`
+    expect(checkCeilings(base(), ["a", "b"]).ok).toBe(true)
+    expect(checkCeilings(withFile("src/tools.ts", long), ["a", "b"]).ok).toBe(false)
+  })
+
+  test("tool surface needs the full unique set", () => {
+    expect(checkToolSurface(base()).ok).toBe(true)
+    expect(
+      checkToolSurface(withFile("src/server.ts", 'server.registerTool("browser_status"')).ok,
+    ).toBe(false)
+  })
+
+  test("brand requires the Tabsmith manifest and icons", () => {
+    expect(checkBrand(base()).ok).toBe(true)
+    const files = base()
+    const manifest = JSON.parse(files.get("extension/manifest.json") ?? "{}")
+    manifest.name = "Old Name"
+    files.set("extension/manifest.json", JSON.stringify(manifest))
+    expect(checkBrand(files).ok).toBe(false)
+  })
+})
