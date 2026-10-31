@@ -1,7 +1,8 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
+import { Effect } from "effect"
 import { z } from "zod"
-import { createBrowserChannel } from "./channel.ts"
+import { asPromiseChannel, createBrowserChannel } from "./channel.ts"
 import { bridgePort, EXTENSION_ORIGIN, stateFile, storageFile } from "./config.ts"
 import { createFileStorage } from "./storage.ts"
 import type { ToolResult } from "./tools.ts"
@@ -17,20 +18,24 @@ const log = (message: string) => console.error(`[tabsmith] ${message}`)
 
 export async function start(): Promise<void> {
   const storage = createFileStorage(storageFile())
-  const channel = await createBrowserChannel({
-    port: bridgePort(),
-    extensionOrigin: EXTENSION_ORIGIN,
-    stateFile: stateFile(),
-    location: process.cwd(),
-    log,
-    readExtensionToken: async () => {
-      const stored = await storage.get(TOKEN_KEY)
-      return typeof stored === "string" && stored.length > 0 ? stored : undefined
-    },
-    onToken: async (value) => {
-      await storage.set(TOKEN_KEY, value)
-    },
-  })
+  const channel = asPromiseChannel(
+    await Effect.runPromise(
+      createBrowserChannel({
+        port: bridgePort(),
+        extensionOrigin: EXTENSION_ORIGIN,
+        stateFile: stateFile(),
+        location: process.cwd(),
+        log,
+        readExtensionToken: async () => {
+          const stored = await storage.get(TOKEN_KEY)
+          return typeof stored === "string" && stored.length > 0 ? stored : undefined
+        },
+        onToken: async (value) => {
+          await storage.set(TOKEN_KEY, value)
+        },
+      }),
+    ),
+  )
 
   const state: browser.ToolState = { channel }
   const server = new McpServer({ name: "tabsmith", version: VERSION })

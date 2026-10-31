@@ -25,7 +25,7 @@ This repository applies the Superaligned guideline catalog from `~/repos/guideli
 
 ## Debt
 
-`GEN-TS-002` is not fully applied. The bridge and channel still use promises for expected failures and resources. Exit condition: migrate `src/bridge.ts` and `src/channel.ts` to Effect with tagged errors, and keep a single Effect runner at the process edge.
+`GEN-TS-002` is partially applied. `src/channel.ts` exposes an Effect surface with a tagged `ChannelError`, and `asPromiseChannel` is the single adapter used by the MCP server, CLI, and tests. The owner/proxy internals and the bridge request lifecycle are still promise-based. Exit condition: move the bridge pending requests, timers, and heartbeat to `Scope` and `Deferred`, then delete the promise adapter.
 
 ## Ceilings
 

@@ -50,5 +50,5 @@ Do not call a change done on a subset of the gate.
 
 ## Known debt
 
-- `GEN-TS-002`: the bridge and channel still use promises for expected failures and resource lifetimes. Exit condition: migrate `src/bridge.ts` and `src/channel.ts` to Effect, with tagged errors and one edge runner in `src/server.ts`.
+- `GEN-TS-002`: first slice landed in `src/channel.ts`. The channel surface is Effect, `ChannelError` is tagged, and `asPromiseChannel` is the one adapter used by the MCP server, CLI, and tests. The owner/proxy internals and the bridge request lifecycle still use promises. Exit condition: move the bridge pending requests, timers, and heartbeat to `Scope` and `Deferred`, then delete the promise adapter.
 - `GEN-TS-001`: `zod` is retained because the MCP SDK declares tool inputs with zod. Adapt the Effect Schema at the edge when the Effect migration lands.

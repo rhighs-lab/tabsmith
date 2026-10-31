@@ -2,7 +2,13 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { type BrowserChannel, type ChannelOptions, createBrowserChannel } from "../src/channel.ts"
+import { Effect } from "effect"
+import {
+  asPromiseChannel,
+  type ChannelOptions,
+  createBrowserChannel,
+  type PromiseBrowserChannel,
+} from "../src/channel.ts"
 import { readOwnerRecord } from "../src/discovery.ts"
 
 const ORIGIN = "chrome-extension://testextensionid"
@@ -12,7 +18,7 @@ type Message = Record<string, unknown>
 const isMessage = (value: unknown): value is Message => value !== null && typeof value === "object"
 
 const dirs: string[] = []
-const channels: BrowserChannel[] = []
+const channels: PromiseBrowserChannel[] = []
 const sockets: WebSocket[] = []
 
 const tempFile = async () => {
@@ -30,11 +36,15 @@ const freePort = async () => {
 }
 
 const channel = async (options: Partial<ChannelOptions> & { port: number; stateFile: string }) => {
-  const created = await createBrowserChannel({
-    extensionOrigin: ORIGIN,
-    resolveMs: 1_500,
-    ...options,
-  })
+  const created = asPromiseChannel(
+    await Effect.runPromise(
+      createBrowserChannel({
+        extensionOrigin: ORIGIN,
+        resolveMs: 1_500,
+        ...options,
+      }),
+    ),
+  )
   channels.push(created)
   return created
 }

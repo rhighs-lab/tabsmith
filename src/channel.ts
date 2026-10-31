@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto"
+import { Data, Effect } from "effect"
 import { type Bridge, createBridge, type ExtensionInfo, type PairingCode } from "./bridge.ts"
 import {
   clearOwnerRecord,
@@ -18,7 +19,21 @@ export type ChannelStatus = {
   readonly error?: string
 }
 
+export class ChannelError extends Data.TaggedError("ChannelError")<{ message: string }> {}
+
 export interface BrowserChannel {
+  readonly mode: "owner" | "proxy" | "unavailable"
+  status(): Effect.Effect<ChannelStatus, ChannelError>
+  pair(): Effect.Effect<PairingCode, ChannelError>
+  request<T = unknown>(
+    method: string,
+    params?: unknown,
+    timeoutMs?: number,
+  ): Effect.Effect<T, ChannelError>
+  stop(): Effect.Effect<void, ChannelError>
+}
+
+type BrowserChannelService = {
   readonly mode: "owner" | "proxy" | "unavailable"
   status(): Promise<ChannelStatus>
   pair(): Promise<PairingCode>
@@ -51,6 +66,8 @@ const UNAVAILABLE_RETRY_MS = 10_000
 
 const describe = (error: unknown): string =>
   error instanceof Error ? error.message : String(error)
+
+const toChannelError = (cause: unknown) => new ChannelError({ message: describe(cause) })
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object"
@@ -119,7 +136,9 @@ const rpc = (record: OwnerRecord, payload: unknown, timeoutMs: number): Promise<
     }),
   )
 
-export async function createBrowserChannel(options: ChannelOptions): Promise<BrowserChannel> {
+export async function createBrowserChannelService(
+  options: ChannelOptions,
+): Promise<BrowserChannelService> {
   const resolveMs = options.resolveMs ?? DEFAULT_RESOLVE_MS
   const controlToken = randomBytes(32).toString("hex")
   const log = options.log ?? (() => {})
@@ -353,3 +372,46 @@ export async function createBrowserChannel(options: ChannelOptions): Promise<Bro
     stop,
   }
 }
+
+export const createBrowserChannel = (
+  options: ChannelOptions,
+): Effect.Effect<BrowserChannel, ChannelError> =>
+  Effect.tryPromise({
+    try: () => createBrowserChannelService(options),
+    catch: toChannelError,
+  }).pipe(
+    Effect.map((service) => ({
+      get mode() {
+        return service.mode
+      },
+      status: () => Effect.tryPromise({ try: () => service.status(), catch: toChannelError }),
+      pair: () => Effect.tryPromise({ try: () => service.pair(), catch: toChannelError }),
+      request: <T = unknown>(method: string, params?: unknown, timeoutMs?: number) =>
+        Effect.tryPromise({
+          try: () => service.request<T>(method, params, timeoutMs),
+          catch: toChannelError,
+        }),
+      stop: () => Effect.tryPromise({ try: () => service.stop(), catch: toChannelError }),
+    })),
+  )
+
+export type PromiseBrowserChannel = {
+  readonly mode: "owner" | "proxy" | "unavailable"
+  status(): Promise<ChannelStatus>
+  pair(): Promise<PairingCode>
+  request<T = unknown>(method: string, params?: unknown, timeoutMs?: number): Promise<T>
+  stop(): Promise<void>
+}
+
+// The MCP SDK, CLI, and tests are promise-based. This adapter is the one edge
+// where the channel's Effect surface is run; new code should use the Effect API.
+export const asPromiseChannel = (channel: BrowserChannel): PromiseBrowserChannel => ({
+  get mode() {
+    return channel.mode
+  },
+  status: () => Effect.runPromise(channel.status()),
+  pair: () => Effect.runPromise(channel.pair()),
+  request: <T = unknown>(method: string, params?: unknown, timeoutMs?: number) =>
+    Effect.runPromise(channel.request<T>(method, params, timeoutMs)),
+  stop: () => Effect.runPromise(channel.stop()),
+})

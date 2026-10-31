@@ -1,8 +1,8 @@
 import { isStaleExtension } from "./bridge.ts"
-import type { BrowserChannel } from "./channel.ts"
+import type { PromiseBrowserChannel } from "./channel.ts"
 
 export type ToolState = {
-  readonly channel: BrowserChannel
+  readonly channel: PromiseBrowserChannel
 }
 
 export type ToolResult = {

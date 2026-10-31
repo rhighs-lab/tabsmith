@@ -2,6 +2,17 @@
 
 Short answer: yes, Effect would help a little, mostly around failures and resource cleanup. It would not help enough to justify a full rewrite right now.
 
+## Status
+
+First slice landed:
+
+- `createBrowserChannel` returns an `Effect`.
+- `BrowserChannel` methods (`status`, `pair`, `request`, `stop`) return `Effect`.
+- `ChannelError` is a tagged error.
+- `asPromiseChannel` is the one adapter used by the MCP server, CLI, and tests.
+
+The owner/proxy internals and the bridge request lifecycle are still promise-based. The next slice is the bridge.
+
 ## Where it would help
 
 - **Owner/proxy failover in `channel.ts`.** Retries, relocation budgets, and timeout handling are hand-rolled with promises and an `OwnerUnreachable` sentinel. `Effect.retry`, `Effect.timeout`, and typed tagged errors would make the branches explicit and testable.

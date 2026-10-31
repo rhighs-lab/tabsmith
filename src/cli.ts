@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import path from "node:path"
+import { Effect } from "effect"
 import { createBrowserChannel } from "./channel.ts"
 import { bridgePort, EXTENSION_ORIGIN, extensionPath, stateFile, storageFile } from "./config.ts"
 import { start as startMcp } from "./server.ts"
@@ -9,6 +10,7 @@ const TOKEN_KEY = "extension-token"
 const VERSION = "0.1.0"
 
 const log = (message: string) => console.error(`[tabsmith] ${message}`)
+const run = Effect.runPromise
 
 const channelOptions = () => {
   const storage = createFileStorage(storageFile())
@@ -45,9 +47,9 @@ Environment:
 `
 
 const printStatus = async () => {
-  const channel = await createBrowserChannel(channelOptions())
+  const channel = await run(createBrowserChannel(channelOptions()))
   try {
-    const value = await channel.status()
+    const value = await run(channel.status())
     console.log(`mode: ${value.mode}`)
     console.log(`port: ${value.port}`)
     console.log(`extension: ${value.connected ? "connected" : "not connected"}`)
@@ -56,21 +58,21 @@ const printStatus = async () => {
     if (value.error) console.log(`error: ${value.error}`)
     for (const event of value.events.slice(-6)) console.log(`event: ${event}`)
   } finally {
-    await channel.stop()
+    await run(channel.stop())
   }
 }
 
 const pair = async () => {
-  const channel = await createBrowserChannel(channelOptions())
+  const channel = await run(createBrowserChannel(channelOptions()))
   try {
-    const { code, expiresAt } = await channel.pair()
+    const { code, expiresAt } = await run(channel.pair())
     const seconds = Math.max(0, Math.round((expiresAt - Date.now()) / 1000))
     console.log(`Pairing code: ${code}`)
     console.log(
       `Valid for ${seconds}s. Open the Tabsmith Browser Bridge extension, paste it, and click Pair.`,
     )
     for (let i = 0; i < seconds; i += 1) {
-      const value = await channel.status()
+      const value = await run(channel.status())
       if (value.connected && value.paired) {
         console.log("Paired. The extension is connected.")
         return
@@ -80,7 +82,7 @@ const pair = async () => {
     console.log("Pairing code expired before the extension connected.")
     process.exitCode = 1
   } finally {
-    await channel.stop()
+    await run(channel.stop())
   }
 }
 
