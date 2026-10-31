@@ -61,6 +61,12 @@ type Pending = {
   readonly socket: Bun.ServerWebSocket<SocketData>
 }
 
+type PairApproval = {
+  readonly socket: Bun.ServerWebSocket<SocketData>
+  readonly token: string
+  readonly expiresAt: number
+}
+
 const DEFAULT_AUTH_TIMEOUT_MS = 10_000
 const DEFAULT_REQUEST_TIMEOUT_MS = 15_000
 const DEFAULT_HEARTBEAT_MS = 20_000
@@ -86,7 +92,8 @@ export const EXTENSION_CAPABILITIES = [
 ] as const
 
 export const isStaleExtension = (extension: ExtensionInfo | undefined): boolean =>
-  extension !== undefined && EXTENSION_CAPABILITIES.some((cap) => !extension.capabilities?.includes(cap))
+  extension !== undefined &&
+  EXTENSION_CAPABILITIES.some((cap) => !extension.capabilities?.includes(cap))
 
 const STALE_FAILURE = /unknown method|before initialization/
 
@@ -95,7 +102,13 @@ const requiredCapability = (method: string, params: unknown): string | undefined
   if (method === "page.navigate") return "page.navigate"
   if (method === "page.screenshot") return "page.screenshot"
   if (method !== "page.pointer" || !params || typeof params !== "object") return
-  if ("x" in params && typeof params.x === "number" && "y" in params && typeof params.y === "number") return
+  if (
+    "x" in params &&
+    typeof params.x === "number" &&
+    "y" in params &&
+    typeof params.y === "number"
+  )
+    return
   if ("ref" in params && typeof params.ref === "string") return
   if ("selector" in params && typeof params.selector === "string") return "page.pointer.selector"
 }
@@ -114,9 +127,11 @@ function sameSecret(a: string, b: string): boolean {
   return timingSafeEqual(digest(a), digest(b))
 }
 
-const describe = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+const describe = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error)
 
-const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object"
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object"
 
 export function createBridge(options: BridgeOptions): Bridge {
   const now = options.now ?? (() => Date.now())
@@ -133,6 +148,7 @@ export function createBridge(options: BridgeOptions): Bridge {
   let extension: ExtensionInfo | undefined
   let authedSocket: Bun.ServerWebSocket<SocketData> | undefined
   const pending = new Map<string, Pending>()
+  const approvals = new Map<string, PairApproval>()
   const events: string[] = []
   let sequence = 0
 
@@ -192,13 +208,7 @@ export function createBridge(options: BridgeOptions): Bridge {
     }
   }
 
-  const handlePair = async (socket: Bun.ServerWebSocket<SocketData>, code: string) => {
-    const active = pairing
-    if (!active || now() > active.expiresAt || !sameSecret(code.trim(), active.code)) {
-      closeUnauthenticated(socket, "invalid or expired pairing code")
-      return
-    }
-    pairing = undefined
+  const issueToken = async (socket: Bun.ServerWebSocket<SocketData>): Promise<string> => {
     if (!token) {
       token = randomBytes(32).toString("hex")
       await options.onToken?.(token)
@@ -206,6 +216,30 @@ export function createBridge(options: BridgeOptions): Bridge {
     acceptSocket(socket)
     send(socket, { t: "pair-ok", token })
     record("extension paired")
+    return token
+  }
+
+  const handlePair = async (socket: Bun.ServerWebSocket<SocketData>, code: string) => {
+    const active = pairing
+    if (!active || now() > active.expiresAt || !sameSecret(code.trim(), active.code)) {
+      closeUnauthenticated(socket, "invalid or expired pairing code")
+      return
+    }
+    pairing = undefined
+    await issueToken(socket)
+  }
+
+  const handlePairRequest = (socket: Bun.ServerWebSocket<SocketData>) => {
+    const id = randomBytes(16).toString("hex")
+    const approval = randomBytes(24).toString("hex")
+    approvals.set(id, { socket, token: approval, expiresAt: now() + PAIRING_TTL_MS })
+    const port = server?.port ?? options.port
+    send(socket, {
+      t: "pair-url",
+      url: `http://127.0.0.1:${port}/pair/${id}?token=${approval}`,
+      expiresAt: now() + PAIRING_TTL_MS,
+    })
+    record("pairing approval requested")
   }
 
   const handleAuth = (socket: Bun.ServerWebSocket<SocketData>, candidate: string) => {
@@ -238,6 +272,10 @@ export function createBridge(options: BridgeOptions): Bridge {
         void handlePair(socket, message.code)
         return
       }
+      if (message.t === "pair-request") {
+        handlePairRequest(socket)
+        return
+      }
       closeUnauthenticated(socket, "authentication required")
       return
     }
@@ -260,7 +298,8 @@ export function createBridge(options: BridgeOptions): Bridge {
       case "pong":
         return
       case "event":
-        if (typeof message.name === "string") options.onEvent?.({ name: message.name, data: message.data })
+        if (typeof message.name === "string")
+          options.onEvent?.({ name: message.name, data: message.data })
         return
       case "res": {
         const id = String(message.id)
@@ -272,7 +311,8 @@ export function createBridge(options: BridgeOptions): Bridge {
           entry.resolve(message.result)
           return
         }
-        const failure = typeof message.error === "string" ? message.error : "browser bridge: extension error"
+        const failure =
+          typeof message.error === "string" ? message.error : "browser bridge: extension error"
         entry.reject(
           new Error(
             STALE_FAILURE.test(failure)
@@ -285,6 +325,91 @@ export function createBridge(options: BridgeOptions): Bridge {
       default:
         return
     }
+  }
+
+  const approvalHtml = (title: string, body: string) => `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${title} · Tabsmith</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#08080a;color:#f4f4f5;font:15px/1.5 -apple-system,system-ui,sans-serif}
+main{width:min(420px,calc(100% - 40px));padding:28px;border:1px solid #2c2c36;border-radius:18px;background:#0f0f12}
+h1{font-size:18px;margin:0 0 6px}p{color:#a4a4ad;margin:0 0 20px}
+button{font:inherit;padding:9px 14px;border-radius:9px;border:0;cursor:pointer}
+.allow{background:#ef6642;color:#160b06}.deny{background:#26262a;color:#d4d4d8;margin-left:8px}
+code{color:#a4a4ad}.ok{color:#9cda7c}
+</style></head><body><main><h1>${title}</h1>${body}</main></body></html>`
+
+  const pairPage = (id: string, token: string, message = "") => {
+    const action = `/pair/${id}`
+    const body = `${message}
+<p>The Tabsmith Browser Bridge extension is asking to control this Chrome profile. It will be able to open tabs, click, type, and read pages you are signed into.</p>
+<form method="post" action="${action}">
+<input type="hidden" name="token" value="${token}">
+<button class="allow" name="decision" value="allow">Allow Tabsmith</button>
+<button class="deny" name="decision" value="deny">Deny</button>
+</form>
+<p style="margin-top:18px">Only approve if you just clicked Connect in the Tabsmith extension.</p>`
+    return approvalHtml("Connect Tabsmith", body)
+  }
+
+  const handlePairPage = async (request: Request, url: URL): Promise<Response> => {
+    const id = url.pathname.slice("/pair/".length)
+    const entry = approvals.get(id)
+    if (!entry || now() > entry.expiresAt) {
+      approvals.delete(id)
+      return new Response(
+        approvalHtml(
+          "Link expired",
+          "<p>This pairing link is no longer valid. Click Connect in the extension again.</p>",
+        ),
+        {
+          status: 410,
+          headers: { "content-type": "text/html; charset=utf-8" },
+        },
+      )
+    }
+
+    let presented = url.searchParams.get("token") ?? ""
+    let decision: string | undefined
+    if (request.method === "POST") {
+      const form = await request.formData().catch(() => undefined)
+      if (!form) return new Response("bad request", { status: 400 })
+      presented = String(form.get("token") ?? "")
+      decision = String(form.get("decision") ?? "")
+    }
+    if (!presented || !sameSecret(presented, entry.token)) {
+      return new Response("forbidden", { status: 403 })
+    }
+
+    if (request.method === "GET") {
+      return new Response(pairPage(id, entry.token), {
+        headers: { "content-type": "text/html; charset=utf-8" },
+      })
+    }
+
+    if (decision === "deny") {
+      send(entry.socket, { t: "pair-denied" })
+      approvals.delete(id)
+      return new Response(
+        approvalHtml(
+          "Request denied",
+          '<p class="ok">The extension was not connected. You can close this tab.</p>',
+        ),
+        { headers: { "content-type": "text/html; charset=utf-8" } },
+      )
+    }
+
+    if (decision !== "allow") return new Response("bad request", { status: 400 })
+
+    await issueToken(entry.socket)
+    approvals.delete(id)
+    return new Response(
+      approvalHtml(
+        "Connected",
+        '<p class="ok">Tabsmith is connected. You can close this tab.</p><script>setTimeout(()=>window.close(),1200)</script>',
+      ),
+      { headers: { "content-type": "text/html; charset=utf-8" } },
+    )
   }
 
   const issuePairing = (): PairingCode => {
@@ -319,7 +444,8 @@ export function createBridge(options: BridgeOptions): Bridge {
     if (request.method !== "POST") return json({ ok: false, error: "method not allowed" }, 405)
     const header = request.headers.get("authorization") ?? ""
     const presented = header.startsWith("Bearer ") ? header.slice(7) : ""
-    if (!presented || !sameSecret(presented, controlToken)) return json({ ok: false, error: "unauthorized" }, 401)
+    if (!presented || !sameSecret(presented, controlToken))
+      return json({ ok: false, error: "unauthorized" }, 401)
     if (!(request.headers.get("content-type") ?? "").startsWith("application/json")) {
       return json({ ok: false, error: "unsupported media type" }, 415)
     }
@@ -350,7 +476,8 @@ export function createBridge(options: BridgeOptions): Bridge {
 
     if (body.op === "request") {
       const method = typeof body.method === "string" ? body.method : ""
-      if (!FORWARDABLE.has(method)) return json({ ok: false, error: `method not allowed: ${method}` }, 400)
+      if (!FORWARDABLE.has(method))
+        return json({ ok: false, error: `method not allowed: ${method}` }, 400)
       try {
         return json({ ok: true, result: await dispatch(method, body.params) })
       } catch (error) {
@@ -386,10 +513,12 @@ export function createBridge(options: BridgeOptions): Bridge {
           port: options.port,
           fetch(request, srv) {
             const url = new URL(request.url)
+            if (url.pathname.startsWith("/pair/")) return handlePairPage(request, url)
             if (url.pathname === "/rpc") return handleControl(request)
             if (url.pathname !== "/ws") return new Response("not found", { status: 404 })
             const origin = request.headers.get("origin") ?? ""
-            if (origin !== options.extensionOrigin) return new Response("forbidden", { status: 403 })
+            if (origin !== options.extensionOrigin)
+              return new Response("forbidden", { status: 403 })
             if (srv.upgrade(request, { data: { authed: false, lastSeen: now() } })) return undefined
             return new Response("upgrade failed", { status: 400 })
           },
@@ -403,6 +532,9 @@ export function createBridge(options: BridgeOptions): Bridge {
             message: handleMessage,
             close(socket) {
               record("extension socket closed")
+              for (const [id, entry] of approvals) {
+                if (entry.socket === socket) approvals.delete(id)
+              }
               if (socket !== authedSocket) return
               authedSocket = undefined
               extension = undefined
@@ -411,7 +543,9 @@ export function createBridge(options: BridgeOptions): Bridge {
           },
         })
       } catch (error) {
-        throw new Error(`browser bridge: cannot listen on 127.0.0.1:${options.port} (${describe(error)})`)
+        throw new Error(
+          `browser bridge: cannot listen on 127.0.0.1:${options.port} (${describe(error)})`,
+        )
       }
       heartbeat = setInterval(() => {
         const socket = authedSocket
@@ -435,6 +569,7 @@ export function createBridge(options: BridgeOptions): Bridge {
         clearInterval(heartbeat)
         heartbeat = undefined
       }
+      approvals.clear()
       failPending(new Error("browser bridge: stopped"))
       const socket = authedSocket
       authedSocket = undefined

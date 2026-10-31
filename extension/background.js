@@ -101,6 +101,13 @@ async function openSocket() {
         publish({ paired: true, phase: "connected", error: null })
         hello()
         return
+      case "pair-url":
+        publish({ phase: "pairing", error: null })
+        await chrome.tabs.create({ url: message.url })
+        return
+      case "pair-denied":
+        publish({ phase: "unpaired", paired: false, error: "pairing denied" })
+        return
       case "auth-fail":
         publish({ phase: "error", connected: false, paired: false, error: message.reason ?? "authentication failed" })
         return
@@ -147,6 +154,21 @@ async function pair(code) {
   }
   pendingPairCode = trimmed
   await connect()
+}
+
+async function waitForOpen(timeoutMs = 5_000) {
+  const started = Date.now()
+  while (Date.now() - started < timeoutMs) {
+    if (socket && socket.readyState === WebSocket.OPEN) return
+    await delay(100)
+  }
+  throw new Error("bridge did not open")
+}
+
+async function requestApproval() {
+  await connect()
+  await waitForOpen()
+  send({ t: "pair-request" })
 }
 
 async function resolveTab(tabId) {
@@ -418,6 +440,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       return false
     case "pair":
       pair(message.code)
+        .then(() => sendResponse({ ok: true, status }))
+        .catch((error) => sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) }))
+      return true
+    case "pair-request":
+      requestApproval()
         .then(() => sendResponse({ ok: true, status }))
         .catch((error) => sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) }))
       return true

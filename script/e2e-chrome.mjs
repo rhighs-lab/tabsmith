@@ -125,8 +125,6 @@ try {
     { label: "popup load" },
   )
 
-  const pairing = bridge.pair()
-  log(`pairing code ${pairing.code}`)
   if (bridge.port !== 47389) {
     // Point the extension at this run's bridge port (default is 47389).
     await cdp.send(
@@ -140,16 +138,37 @@ try {
       sessionId,
     )
   }
+
   const response = await cdp.send(
     "Runtime.evaluate",
     {
-      expression: `chrome.runtime.sendMessage({ type: "pair", code: "${pairing.code}" })`,
+      expression: `chrome.runtime.sendMessage({ type: "pair-request" })`,
       awaitPromise: true,
       returnByValue: true,
     },
     sessionId,
   )
-  log("popup pair response:", JSON.stringify(response.result?.value))
+  log("popup pair-request response:", JSON.stringify(response.result?.value))
+
+  const pairTarget = await waitFor(
+    async () => {
+      const { targetInfos } = await cdp.send("Target.getTargets")
+      return targetInfos.find((target) => target.url.includes("/pair/"))
+    },
+    { label: "pair approval page" },
+  )
+  const pairUrl = pairTarget.url
+  log(`pair approval page ${pairUrl}`)
+  const approvalPage = await fetch(pairUrl)
+  if (!approvalPage.ok) throw new Error(`pair page returned ${approvalPage.status}`)
+  const token = new URL(pairUrl).searchParams.get("token")
+  if (!token) throw new Error("pair URL has no token")
+  const approved = await fetch(pairUrl, {
+    method: "POST",
+    body: new URLSearchParams({ token, decision: "allow" }),
+  })
+  if (!approved.ok) throw new Error(`pair approval returned ${approved.status}`)
+  log("approved through the local page")
 
   await waitFor(() => Promise.resolve(bridge.paired && bridge.connected), { label: "paired connection" })
   log("bridge reports paired + connected")

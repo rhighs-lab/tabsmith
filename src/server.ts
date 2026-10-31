@@ -1,11 +1,11 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod"
-import { bridgePort, EXTENSION_ORIGIN, stateFile, storageFile } from "./config.ts"
 import { createBrowserChannel } from "./channel.ts"
+import { bridgePort, EXTENSION_ORIGIN, stateFile, storageFile } from "./config.ts"
 import { createFileStorage } from "./storage.ts"
-import * as browser from "./tools.ts"
 import type { ToolResult } from "./tools.ts"
+import * as browser from "./tools.ts"
 
 const VERSION = "0.1.0"
 const TOKEN_KEY = "extension-token"
@@ -61,7 +61,8 @@ export async function start(): Promise<void> {
     "browser_tabs",
     {
       title: "List tabs",
-      description: "List open Chrome tabs with their ids, titles, urls, groups, and which tab is active.",
+      description:
+        "List open Chrome tabs with their ids, titles, urls, groups, and which tab is active.",
       inputSchema: {},
       annotations: { readOnlyHint: true },
     },
@@ -87,7 +88,11 @@ export async function start(): Promise<void> {
       title: "Group tab",
       description: "Move an existing Chrome tab into the Tabsmith tab group.",
       inputSchema: {
-        tabId: z.number().int().optional().describe("Tab id. Defaults to the last agent tab, then the active tab."),
+        tabId: z
+          .number()
+          .int()
+          .optional()
+          .describe("Tab id. Defaults to the last agent tab, then the active tab."),
       },
     },
     async ({ tabId }) => asResult(await browser.group(state, tabId)),
@@ -100,7 +105,11 @@ export async function start(): Promise<void> {
       description:
         "List interactive elements on the page with stable refs (e1, e2, ...). Use a ref with browser_pointer instead of guessing selectors.",
       inputSchema: {
-        tabId: z.number().int().optional().describe("Tab id. Defaults to the last agent tab, then the active tab."),
+        tabId: z
+          .number()
+          .int()
+          .optional()
+          .describe("Tab id. Defaults to the last agent tab, then the active tab."),
       },
       annotations: { readOnlyHint: true },
     },
@@ -114,7 +123,11 @@ export async function start(): Promise<void> {
       description:
         "Move the visible cursor to a snapshot ref, CSS selector, or viewport coordinate. Optionally click and type text. Uses real CDP input events.",
       inputSchema: {
-        tabId: z.number().int().optional().describe("Tab id. Defaults to the last agent tab, then the active tab."),
+        tabId: z
+          .number()
+          .int()
+          .optional()
+          .describe("Tab id. Defaults to the last agent tab, then the active tab."),
         ref: z.string().optional().describe('Element ref from browser_snapshot, like "e3".'),
         selector: z.string().optional().describe("CSS selector to target."),
         x: z.number().optional().describe("Viewport x coordinate."),
@@ -132,7 +145,11 @@ export async function start(): Promise<void> {
       title: "Read page text",
       description: "Read the visible text of a tab, capped at 6000 characters.",
       inputSchema: {
-        tabId: z.number().int().optional().describe("Tab id. Defaults to the last agent tab, then the active tab."),
+        tabId: z
+          .number()
+          .int()
+          .optional()
+          .describe("Tab id. Defaults to the last agent tab, then the active tab."),
       },
       annotations: { readOnlyHint: true },
     },
@@ -145,7 +162,11 @@ export async function start(): Promise<void> {
       title: "Navigate tab",
       description: "Load a URL in an existing tab and wait for the page to settle.",
       inputSchema: {
-        tabId: z.number().int().optional().describe("Tab id. Defaults to the last agent tab, then the active tab."),
+        tabId: z
+          .number()
+          .int()
+          .optional()
+          .describe("Tab id. Defaults to the last agent tab, then the active tab."),
         url: z.string().describe("URL to load. Bare domains are prefixed with https://."),
       },
     },
@@ -158,7 +179,11 @@ export async function start(): Promise<void> {
       title: "Screenshot tab",
       description: "Capture the visible tab as a PNG image.",
       inputSchema: {
-        tabId: z.number().int().optional().describe("Tab id. Defaults to the last agent tab, then the active tab."),
+        tabId: z
+          .number()
+          .int()
+          .optional()
+          .describe("Tab id. Defaults to the last agent tab, then the active tab."),
       },
       annotations: { readOnlyHint: true },
     },
@@ -167,7 +192,9 @@ export async function start(): Promise<void> {
 
   const transport = new StdioServerTransport()
   await server.connect(transport)
-  log(`MCP server ready on stdio (bridge port ${channel.mode === "unavailable" ? "unavailable" : bridgePort()})`)
+  log(
+    `MCP server ready on stdio (bridge port ${channel.mode === "unavailable" ? "unavailable" : bridgePort()})`,
+  )
 
   const shutdown = async () => {
     await channel.stop().catch(() => {})

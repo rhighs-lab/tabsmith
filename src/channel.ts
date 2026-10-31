@@ -1,6 +1,11 @@
 import { randomBytes } from "node:crypto"
 import { type Bridge, createBridge, type ExtensionInfo, type PairingCode } from "./bridge.ts"
-import { clearOwnerRecord, type OwnerRecord, readOwnerRecord, writeOwnerRecord } from "./discovery.ts"
+import {
+  clearOwnerRecord,
+  type OwnerRecord,
+  readOwnerRecord,
+  writeOwnerRecord,
+} from "./discovery.ts"
 
 export type ChannelStatus = {
   readonly mode: "owner" | "proxy" | "unavailable"
@@ -44,9 +49,11 @@ const REQUEST_TIMEOUT_MS = 15_000
 /** How often a settled unavailable channel may retry before the next call fails fast. */
 const UNAVAILABLE_RETRY_MS = 10_000
 
-const describe = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+const describe = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error)
 
-const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object"
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object"
 
 const parsePairingCode = (value: unknown): PairingCode => {
   if (!isRecord(value) || typeof value.code !== "string" || typeof value.expiresAt !== "number") {
@@ -61,7 +68,11 @@ const parseExtensionInfo = (value: unknown): ExtensionInfo | undefined => {
     ...(typeof value.version === "string" ? { version: value.version } : {}),
     ...(typeof value.browser === "string" ? { browser: value.browser } : {}),
     ...(Array.isArray(value.capabilities)
-      ? { capabilities: value.capabilities.filter((item): item is string => typeof item === "string") }
+      ? {
+          capabilities: value.capabilities.filter(
+            (item): item is string => typeof item === "string",
+          ),
+        }
       : {}),
   }
 }
@@ -83,10 +94,16 @@ const rpc = (record: OwnerRecord, payload: unknown, timeoutMs: number): Promise<
   }).then(
     async (response): Promise<RpcOutcome> => {
       if (response.status === 401 || response.status === 403) {
-        return { kind: "unreachable", message: "browser bridge: the owner rejected this location's control token" }
+        return {
+          kind: "unreachable",
+          message: "browser bridge: the owner rejected this location's control token",
+        }
       }
       if (!response.ok) {
-        return { kind: "unreachable", message: `browser bridge: the owner responded ${response.status}` }
+        return {
+          kind: "unreachable",
+          message: `browser bridge: the owner responded ${response.status}`,
+        }
       }
       const parsed: unknown = await response.json()
       const body = isRecord(parsed) ? parsed : {}
@@ -96,7 +113,10 @@ const rpc = (record: OwnerRecord, payload: unknown, timeoutMs: number): Promise<
         message: typeof body.error === "string" ? body.error : "browser bridge: owner error",
       }
     },
-    (cause): RpcOutcome => ({ kind: "unreachable", message: `browser bridge: owner unreachable (${describe(cause)})` }),
+    (cause): RpcOutcome => ({
+      kind: "unreachable",
+      message: `browser bridge: owner unreachable (${describe(cause)})`,
+    }),
   )
 
 export async function createBrowserChannel(options: ChannelOptions): Promise<BrowserChannel> {
@@ -189,7 +209,11 @@ export async function createBrowserChannel(options: ChannelOptions): Promise<Bro
     params: unknown,
     timeoutMs?: number,
   ): Promise<T> => {
-    const outcome = await rpc(target, { op: "request", method, params }, (timeoutMs ?? REQUEST_TIMEOUT_MS) + 5_000)
+    const outcome = await rpc(
+      target,
+      { op: "request", method, params },
+      (timeoutMs ?? REQUEST_TIMEOUT_MS) + 5_000,
+    )
     if (outcome.kind === "result") return outcome.value as T
     if (outcome.kind === "owner-error") throw new Error(outcome.message)
     throw new OwnerUnreachable(outcome.message)
@@ -198,7 +222,9 @@ export async function createBrowserChannel(options: ChannelOptions): Promise<Bro
   const performRequest = <T>(method: string, params: unknown, timeoutMs?: number): Promise<T> => {
     if (bridge) return bridge.request<T>(method, params, timeoutMs)
     if (record) return forwardRequest<T>(record, method, params, timeoutMs)
-    return Promise.reject(new OwnerUnreachable(error ?? `browser bridge: cannot listen on 127.0.0.1:${options.port}`))
+    return Promise.reject(
+      new OwnerUnreachable(error ?? `browser bridge: cannot listen on 127.0.0.1:${options.port}`),
+    )
   }
 
   const call = async <T>(run: () => Promise<T>, budgetMs: number): Promise<T> => {
@@ -217,7 +243,10 @@ export async function createBrowserChannel(options: ChannelOptions): Promise<Bro
   const pair = (): Promise<PairingCode> =>
     call(async () => {
       if (bridge) return bridge.pair()
-      if (!record) throw new OwnerUnreachable(error ?? `browser bridge: cannot listen on 127.0.0.1:${options.port}`)
+      if (!record)
+        throw new OwnerUnreachable(
+          error ?? `browser bridge: cannot listen on 127.0.0.1:${options.port}`,
+        )
       const outcome = await rpc(record, { op: "pair" }, PROBE_TIMEOUT_MS)
       if (outcome.kind === "result") return parsePairingCode(outcome.value)
       if (outcome.kind === "owner-error") throw new Error(outcome.message)

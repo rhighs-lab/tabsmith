@@ -1,5 +1,7 @@
 # tabsmith
 
+![Tabsmith](assets/logo.png)
+
 A general-purpose MCP server and Chrome extension that let any MCP client drive your real Chrome profile: your tabs, logins, and sessions. It is a standalone port of the browser bridge from Plasma.
 
 Any MCP client can use it: OpenCode, Claude Code, Cursor, Codex, or a custom client.
@@ -14,7 +16,7 @@ Any MCP client can use it: OpenCode, Claude Code, Cursor, Codex, or a custom cli
 
 ## Requirements
 
-- Bun 1.2 or newer
+- Bun 1.4.2 or newer
 - Chrome 116 or newer
 - An MCP client
 
@@ -44,17 +46,35 @@ The extension ID is pinned by the manifest key: `moobnapcoklddmjmhbgpmpibpmjfimd
 
 ## Pair
 
+Open the extension popup and click **Connect to Tabsmith**. It opens a local approval page. Click **Allow Tabsmith** and the extension stores a durable token. There is no code to type.
+
+If you are pairing from a terminal or a headless setup, the code flow still works:
+
 ```sh
 tabsmith pair
 ```
 
-This prints a six-digit code and waits for the extension. Open the extension popup, paste the code, and click **Pair**. The extension stores the durable token and reconnects automatically after that.
+The agent can also call `browser_pair` to print a code.
 
 Check the state:
 
 ```sh
 tabsmith status
 ```
+
+## Check
+
+```sh
+bun run check
+```
+
+This runs Biome, the strict type check, the structural guards, and the tests. The real-Chrome acceptance run is separate:
+
+```sh
+bun run e2e:chrome
+```
+
+The repository follows the Superaligned guideline catalog. See [docs/guidelines.md](docs/guidelines.md) and [AGENTS.md](AGENTS.md).
 
 ## MCP setup
 

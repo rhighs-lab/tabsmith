@@ -13,7 +13,9 @@ const readStore = async (file: string): Promise<Store> => {
   if (raw === undefined) return {}
   try {
     const parsed: unknown = JSON.parse(raw)
-    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Store) : {}
+    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Store)
+      : {}
   } catch {
     return {}
   }

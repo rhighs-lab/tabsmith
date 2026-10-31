@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { type Bridge, createBridge, EXTENSION_CAPABILITIES, isStaleExtension } from "../src/bridge.ts"
+import {
+  type Bridge,
+  createBridge,
+  EXTENSION_CAPABILITIES,
+  isStaleExtension,
+} from "../src/bridge.ts"
 
 const ORIGIN = "chrome-extension://testextensionid"
 
@@ -40,7 +45,10 @@ async function connect(port: number, origin = ORIGIN): Promise<Fake> {
   const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers: { origin } })
   sockets.push(socket)
   const received: Message[] = []
-  const waiters: Array<{ predicate: (message: Message) => boolean; resolve: (message: Message) => void }> = []
+  const waiters: Array<{
+    predicate: (message: Message) => boolean
+    resolve: (message: Message) => void
+  }> = []
   socket.addEventListener("message", (event) => {
     let parsed: Message
     try {
@@ -169,6 +177,28 @@ describe("bridge", () => {
     expect(bridge.connected).toBe(true)
   })
 
+  test("pairs with a click approval page", async () => {
+    const bridge = await start()
+    const fake = await connect(bridge.port)
+    fake.send({ t: "pair-request" })
+    const message = await fake.waitFor((entry) => entry.t === "pair-url")
+    const url = new URL(String(message.url))
+    const page = await fetch(url)
+    expect(page.status).toBe(200)
+    expect(await page.text()).toContain("Allow Tabsmith")
+    const token = url.searchParams.get("token")
+    if (!token) throw new Error("pair URL has no token")
+    const approved = await fetch(url, {
+      method: "POST",
+      body: new URLSearchParams({ token, decision: "allow" }),
+    })
+    expect(approved.status).toBe(200)
+    const ok = await fake.waitFor((entry) => entry.t === "pair-ok")
+    expect(typeof ok.token).toBe("string")
+    expect(bridge.paired).toBe(true)
+    expect(bridge.connected).toBe(true)
+  })
+
   test("rejects an expired or wrong pairing code", async () => {
     let clock = 0
     const bridge = await start({ now: () => clock })
@@ -248,7 +278,10 @@ describe("bridge", () => {
     first.send({ t: "auth", token: "t" })
     await first.waitFor((message) => message.t === "auth-ok")
     first.send({ t: "hello", capabilities: ["page.text"] })
-    await waitForExtension(bridge, (extension) => extension.capabilities?.includes("page.text") ?? false)
+    await waitForExtension(
+      bridge,
+      (extension) => extension.capabilities?.includes("page.text") ?? false,
+    )
 
     const firstRequest = first.waitFor((message) => message.t === "req")
     const pending = bridge.request("page.text")
@@ -263,14 +296,19 @@ describe("bridge", () => {
     await second.waitFor((message) => message.t === "auth-ok")
     expect((await rejection).message).toContain("connection replaced")
     expect(bridge.extension).toBeUndefined()
-    await expect(bridge.request("page.text")).rejects.toThrow("did not finish its capability handshake")
+    await expect(bridge.request("page.text")).rejects.toThrow(
+      "did not finish its capability handshake",
+    )
 
     first.send({ t: "hello", capabilities: ["page.text"] })
     await Bun.sleep(20)
     expect(bridge.extension).toBeUndefined()
 
     second.send({ t: "hello", capabilities: ["page.text"] })
-    await waitForExtension(bridge, (extension) => extension.capabilities?.includes("page.text") ?? false)
+    await waitForExtension(
+      bridge,
+      (extension) => extension.capabilities?.includes("page.text") ?? false,
+    )
   })
 
   test("fails a request when the extension disconnects", async () => {
@@ -363,16 +401,29 @@ describe("bridge", () => {
     await waitForExtension(bridge, (extension) => Array.isArray(extension.capabilities))
 
     const stale: unknown = await (
-      await rpc(bridge.port, control, { op: "request", method: "page.screenshot", params: { tabId: 7 } })
+      await rpc(bridge.port, control, {
+        op: "request",
+        method: "page.screenshot",
+        params: { tabId: 7 },
+      })
     ).json()
     if (!isMessage(stale)) throw new Error("stale response was not an object")
     expect(stale.ok).toBe(false)
     expect(String(stale.error)).toContain("missing page.screenshot")
 
     fake.send({ t: "hello", capabilities: [...EXTENSION_CAPABILITIES] })
-    await waitForExtension(bridge, (extension) => extension.capabilities?.includes("page.screenshot") === true)
-    const response = rpc(bridge.port, control, { op: "request", method: "page.screenshot", params: { tabId: 7 } })
-    const request = await fake.waitFor((message) => message.t === "req" && message.method === "page.screenshot")
+    await waitForExtension(
+      bridge,
+      (extension) => extension.capabilities?.includes("page.screenshot") === true,
+    )
+    const response = rpc(bridge.port, control, {
+      op: "request",
+      method: "page.screenshot",
+      params: { tabId: 7 },
+    })
+    const request = await fake.waitFor(
+      (message) => message.t === "req" && message.method === "page.screenshot",
+    )
     expect(request.params).toEqual({ tabId: 7 })
     fake.send({ t: "res", id: request.id, ok: true, result: { tabId: 7, data: "cG5n" } })
     const body: unknown = await (await response).json()

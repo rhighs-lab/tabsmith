@@ -50,7 +50,8 @@ export const status = async (state: ToolState): Promise<ToolResult> => {
       const owner = value.owner ? ` (pid ${value.owner.pid})` : ""
       lines.push(`bridge: shared instance on 127.0.0.1:${value.port}${owner}`)
     }
-    if (value.mode === "unavailable") lines.push(`bridge: unavailable — ${value.error ?? "no bridge owner"}`)
+    if (value.mode === "unavailable")
+      lines.push(`bridge: unavailable — ${value.error ?? "no bridge owner"}`)
     if (value.mode !== "unavailable" && value.error) lines.push(`error: ${value.error}`)
     lines.push(`extension: ${value.connected ? "connected" : "not connected"}`)
     lines.push(`paired: ${value.paired ? "yes" : "no"}`)
@@ -112,10 +113,12 @@ export const tabs = async (state: ToolState): Promise<ToolResult> => {
 
 export const open = async (state: ToolState, url: string | undefined): Promise<ToolResult> => {
   try {
-    const tab = await state.channel.request<{ id?: number; url?: string; windowId?: number; groupId?: number | null }>(
-      "tabs.open",
-      { url },
-    )
+    const tab = await state.channel.request<{
+      id?: number
+      url?: string
+      windowId?: number
+      groupId?: number | null
+    }>("tabs.open", { url })
     const group = tab.groupId != null ? ` in group ${tab.groupId}` : ""
     return ok(`Opened tab [${tab.id ?? "?"}] ${tab.url ?? url ?? "about:blank"}${group}`, { tab })
   } catch (error) {
@@ -125,14 +128,22 @@ export const open = async (state: ToolState, url: string | undefined): Promise<T
 
 export const group = async (state: ToolState, tabId: number | undefined): Promise<ToolResult> => {
   try {
-    const result = await state.channel.request<{ tabId?: number; groupId?: number }>("tabs.group", { tabId })
-    return ok(`Tab [${result.tabId ?? "?"}] is now in the Tabsmith group (${result.groupId ?? "?"})`, { result })
+    const result = await state.channel.request<{ tabId?: number; groupId?: number }>("tabs.group", {
+      tabId,
+    })
+    return ok(
+      `Tab [${result.tabId ?? "?"}] is now in the Tabsmith group (${result.groupId ?? "?"})`,
+      { result },
+    )
   } catch (error) {
     return fail(`Cannot group the tab: ${describe(error)}`, error)
   }
 }
 
-export const snapshot = async (state: ToolState, tabId: number | undefined): Promise<ToolResult> => {
+export const snapshot = async (
+  state: ToolState,
+  tabId: number | undefined,
+): Promise<ToolResult> => {
   try {
     const result = await state.channel.request<{
       title?: string
@@ -149,7 +160,11 @@ export const snapshot = async (state: ToolState, tabId: number | undefined): Pro
       return parts.join(" ")
     })
     return ok(
-      [`${result.title ?? "(untitled)"} — ${result.url ?? ""}`, `${elements.length} element(s):`, ...lines].join("\n"),
+      [
+        `${result.title ?? "(untitled)"} — ${result.url ?? ""}`,
+        `${elements.length} element(s):`,
+        ...lines,
+      ].join("\n"),
       { ...result },
     )
   } catch (error) {
@@ -160,13 +175,13 @@ export const snapshot = async (state: ToolState, tabId: number | undefined): Pro
 export const pointer = async (
   state: ToolState,
   input: {
-    tabId?: number
-    ref?: string
-    selector?: string
-    x?: number
-    y?: number
-    click?: boolean
-    text?: string
+    tabId?: number | undefined
+    ref?: string | undefined
+    selector?: string | undefined
+    x?: number | undefined
+    y?: number | undefined
+    click?: boolean | undefined
+    text?: string | undefined
   },
 ): Promise<ToolResult> => {
   try {
@@ -179,7 +194,9 @@ export const pointer = async (
     }>("page.pointer", input)
     const action = result.clicked ? "Clicked" : "Moved the pointer to"
     const target = result.target ? ` — ${result.target}` : ""
-    return ok(`${action} (${result.x}, ${result.y}) on tab [${result.tabId ?? "?"}]${target}`, { result })
+    return ok(`${action} (${result.x}, ${result.y}) on tab [${result.tabId ?? "?"}]${target}`, {
+      result,
+    })
   } catch (error) {
     return fail(`Cannot move the pointer: ${describe(error)}`, error)
   }
@@ -187,16 +204,25 @@ export const pointer = async (
 
 export const text = async (state: ToolState, tabId: number | undefined): Promise<ToolResult> => {
   try {
-    const result = await state.channel.request<{ title?: string; url?: string; text?: string }>("page.text", {
-      tabId,
-    })
+    const result = await state.channel.request<{ title?: string; url?: string; text?: string }>(
+      "page.text",
+      {
+        tabId,
+      },
+    )
     const body = (result.text ?? "").trim()
-    const clipped = body.length > 6000 ? `${body.slice(0, 6000)}\n…(${body.length - 6000} more characters)` : body
-    return ok([`${result.title ?? "(untitled)"} — ${result.url ?? ""}`, "", clipped || "(no text)"].join("\n"), {
-      title: result.title,
-      url: result.url,
-      length: body.length,
-    })
+    const clipped =
+      body.length > 6000 ? `${body.slice(0, 6000)}\n…(${body.length - 6000} more characters)` : body
+    return ok(
+      [`${result.title ?? "(untitled)"} — ${result.url ?? ""}`, "", clipped || "(no text)"].join(
+        "\n",
+      ),
+      {
+        title: result.title,
+        url: result.url,
+        length: body.length,
+      },
+    )
   } catch (error) {
     return fail(`Cannot read the page text: ${describe(error)}`, error)
   }
@@ -208,20 +234,31 @@ export const navigate = async (
   url: string | undefined,
 ): Promise<ToolResult> => {
   try {
-    const result = await state.channel.request<{ tabId?: number; url?: string; loaded?: boolean }>("page.navigate", {
-      tabId,
-      url,
-    })
+    const result = await state.channel.request<{ tabId?: number; url?: string; loaded?: boolean }>(
+      "page.navigate",
+      {
+        tabId,
+        url,
+      },
+    )
     const suffix = result.loaded === false ? " (still loading)" : ""
-    return ok(`Navigated tab [${result.tabId ?? "?"}] to ${result.url ?? url ?? "?"}${suffix}`, { result })
+    return ok(`Navigated tab [${result.tabId ?? "?"}] to ${result.url ?? url ?? "?"}${suffix}`, {
+      result,
+    })
   } catch (error) {
     return fail(`Cannot navigate: ${describe(error)}`, error)
   }
 }
 
-export const screenshot = async (state: ToolState, tabId: number | undefined): Promise<ToolResult> => {
+export const screenshot = async (
+  state: ToolState,
+  tabId: number | undefined,
+): Promise<ToolResult> => {
   try {
-    const result = await state.channel.request<{ tabId?: number; data?: string }>("page.screenshot", { tabId })
+    const result = await state.channel.request<{ tabId?: number; data?: string }>(
+      "page.screenshot",
+      { tabId },
+    )
     if (!result.data) return ok("Screenshot returned no data.", { tabId: result.tabId })
     return {
       content: [

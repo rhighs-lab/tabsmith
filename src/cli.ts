@@ -1,9 +1,9 @@
 #!/usr/bin/env bun
 import path from "node:path"
-import { bridgePort, EXTENSION_ORIGIN, extensionPath, stateFile, storageFile } from "./config.ts"
 import { createBrowserChannel } from "./channel.ts"
-import { createFileStorage } from "./storage.ts"
+import { bridgePort, EXTENSION_ORIGIN, extensionPath, stateFile, storageFile } from "./config.ts"
 import { start as startMcp } from "./server.ts"
+import { createFileStorage } from "./storage.ts"
 
 const TOKEN_KEY = "extension-token"
 const VERSION = "0.1.0"
@@ -66,7 +66,9 @@ const pair = async () => {
     const { code, expiresAt } = await channel.pair()
     const seconds = Math.max(0, Math.round((expiresAt - Date.now()) / 1000))
     console.log(`Pairing code: ${code}`)
-    console.log(`Valid for ${seconds}s. Open the Tabsmith Browser Bridge extension, paste it, and click Pair.`)
+    console.log(
+      `Valid for ${seconds}s. Open the Tabsmith Browser Bridge extension, paste it, and click Pair.`,
+    )
     for (let i = 0; i < seconds; i += 1) {
       const value = await channel.status()
       if (value.connected && value.paired) {

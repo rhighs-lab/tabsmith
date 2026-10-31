@@ -18,6 +18,19 @@ async function refresh() {
   }
 }
 
+el("connect").addEventListener("click", async () => {
+  el("connect").disabled = true
+  el("status").textContent = "Opening the approval page…"
+  try {
+    const response = await chrome.runtime.sendMessage({ type: "pair-request" })
+    if (response && response.ok === false) el("status").textContent = `Pairing failed: ${response.error}`
+    else el("status").textContent = "Approve Tabsmith in the tab that opened."
+  } finally {
+    el("connect").disabled = false
+    setTimeout(refresh, 600)
+  }
+})
+
 el("pair").addEventListener("click", async () => {
   el("pair").disabled = true
   try {
