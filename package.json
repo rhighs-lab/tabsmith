@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "tabsmith",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "General-purpose MCP server + Chrome extension that lets any agent drive your real, logged-in browser.",
+  "license": "MIT",
+  "bin": {
+    "tabsmith": "./src/cli.ts"
+  },
+  "exports": {
+    ".": "./src/server.ts"
+  },
+  "scripts": {
+    "start": "bun run src/cli.ts mcp",
+    "pair": "bun run src/cli.ts pair",
+    "status": "bun run src/cli.ts status",
+    "build": "bun build --compile src/cli.ts --outfile dist/tabsmith",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "e2e:chrome": "bun run script/e2e-chrome.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.3.4",
+    "typescript": "^5.9.3"
+  }
+}

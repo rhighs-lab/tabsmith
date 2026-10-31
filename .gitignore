@@ -1,0 +1,5 @@
+node_modules/
+dist/
+*.log
+extension/key.pem
+.DS_Store

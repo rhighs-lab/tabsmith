@@ -1,0 +1,43 @@
+import os from "node:os"
+import path from "node:path"
+
+export const APP_ID = "tabsmith"
+
+/** Loopback port for the extension bridge; TABSMITH_PORT overrides it (0 = ephemeral, tests). */
+export const DEFAULT_PORT = 47389
+
+/** Stable across unpacked loads (pinned by the manifest "key"). */
+export const EXTENSION_ID = "moobnapcoklddmjmhbgpmpibpmjfimdd"
+
+export const EXTENSION_ORIGIN = `chrome-extension://${EXTENSION_ID}`
+
+export function bridgePort(): number {
+  const raw = process.env.TABSMITH_PORT
+  if (raw === undefined) return DEFAULT_PORT
+  const port = Number(raw)
+  return Number.isInteger(port) && port >= 0 && port < 65536 ? port : DEFAULT_PORT
+}
+
+export function dataDir(): string {
+  const override = process.env.TABSMITH_DATA_DIR
+  if (override) return override
+  return path.join(os.homedir(), ".local", "share", APP_ID)
+}
+
+/** Bridge owner record shared by every local MCP client on this machine. */
+export function stateFile(): string {
+  const override = process.env.TABSMITH_STATE_FILE
+  if (override) return override
+  return path.join(dataDir(), "browser-bridge-owner.json")
+}
+
+/** Extension token, pairing state, and other small values. */
+export function storageFile(): string {
+  const override = process.env.TABSMITH_STORAGE_FILE
+  if (override) return override
+  return path.join(dataDir(), "state.json")
+}
+
+export function extensionPath(): string {
+  return path.resolve(import.meta.dir, "..", "extension")
+}
