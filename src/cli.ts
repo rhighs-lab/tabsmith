@@ -1,10 +1,12 @@
 #!/usr/bin/env bun
+import { existsSync } from "node:fs"
 import path from "node:path"
 import { Effect } from "effect"
 import { bestEffort } from "./best-effort.ts"
 import { asPromiseChannel, createBrowserChannel, type PromiseBrowserChannel } from "./channel.ts"
 import { bridgePort, EXTENSION_ORIGIN, extensionPath, stateFile, storageFile } from "./config.ts"
 import { startHttp, startStdio } from "./server.ts"
+import { readStatus, removePlist, restart, servicePlan, unload, writePlist } from "./service.ts"
 import { createFileStorage } from "./storage.ts"
 import type { ToolResult } from "./tools.ts"
 import * as browser from "./tools.ts"
@@ -90,6 +92,8 @@ Usage:
                            Load a URL in an existing tab
   tabsmith screenshot [--tab n] [--out file]
                            Capture the tab as a PNG (default: ./tabsmith-<tab>-<time>.png)
+  tabsmith service [install|start|stop|restart|uninstall] [--json]
+                           Keep the HTTP server running under launchd (macOS)
   tabsmith extension-path  Print the unpacked Chrome extension path
   tabsmith --help          Show this help
 
@@ -228,6 +232,79 @@ const fail = (message: string): number => {
   return 1
 }
 
+const service = async (action: string, json: boolean): Promise<number> => {
+  if (process.platform !== "darwin") {
+    console.error("tabsmith service runs under macOS launchd")
+    return 1
+  }
+  const plan = servicePlan()
+
+  const present = (status: {
+    readonly loaded: boolean
+    readonly state: string
+    readonly pid: number | undefined
+  }) => {
+    if (json) {
+      console.log(
+        JSON.stringify(
+          { label: plan.label, plist: plan.plistPath, program: plan.program, ...status },
+          null,
+          2,
+        ),
+      )
+      return
+    }
+    console.log(`label: ${plan.label}`)
+    console.log(`plist: ${plan.plistPath}`)
+    console.log(`program: ${plan.program.join(" ")}`)
+    console.log(`state: ${status.state}${status.pid === undefined ? "" : ` (pid ${status.pid})`}`)
+    console.log(`stdout log: ${plan.stdoutPath}`)
+    console.log(`stderr log: ${plan.stderrPath}`)
+  }
+
+  const start = async (): Promise<number> => {
+    if (!existsSync(plan.plistPath)) {
+      console.error("no launchd service installed; run tabsmith service install first")
+      return 1
+    }
+    const result = await restart(plan)
+    if (result.ok) return 0
+    console.error(`failed to load the launchd service: ${result.stderr || result.stdout}`)
+    return 1
+  }
+
+  switch (action) {
+    case "install":
+      unload(plan)
+      writePlist(plan)
+      console.log(`wrote ${plan.plistPath}`)
+      process.exitCode = await start()
+      break
+    case "start":
+    case "restart":
+      process.exitCode = await start()
+      break
+    case "stop":
+      unload(plan)
+      console.log("stopped. Remove the plist with: tabsmith service uninstall")
+      return 0
+    case "uninstall":
+      unload(plan)
+      removePlist(plan)
+      console.log(`removed ${plan.plistPath}`)
+      return 0
+    case "status":
+      break
+    default:
+      console.error(`Unknown service action: ${action}`)
+      console.error(usage)
+      return 1
+  }
+
+  present(readStatus(plan))
+  return process.exitCode === 1 ? 1 : 0
+}
+
 const main = async () => {
   const command = process.argv[2] ?? "mcp"
   const { flags, positionals } = parseArgs(process.argv.slice(3))
@@ -305,6 +382,9 @@ const main = async () => {
     }
     case "screenshot":
       process.exitCode = await screenshot(flags, tabId)
+      return
+    case "service":
+      process.exitCode = await service(positionals[0] ?? "status", json)
       return
     case "extension-path":
       console.log(path.resolve(extensionPath()))

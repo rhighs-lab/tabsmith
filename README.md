@@ -96,15 +96,29 @@ tabsmith status
 ## MCP setup
 
 `tabsmith mcp` serves MCP over HTTP at `http://127.0.0.1:47390/mcp`, using the
-streamable HTTP transport with one session per client. It binds loopback only.
-Start it once and leave it running; every local client connects to that URL.
+streamable HTTP transport with one session per client. It binds loopback only,
+and every local client connects to that URL.
+
+### Keep it running
+
+Let launchd own the process instead of backgrounding it in a shell:
 
 ```bash
-tabsmith mcp
+tabsmith service install    # writes the LaunchAgent plist and boots the server
+tabsmith service status
+tabsmith service stop       # unload (the plist stays)
+tabsmith service uninstall  # unload and remove the plist
 ```
 
-`tabsmith mcp --stdio` (or `tabsmith stdio`) serves the same tools over stdio for
-clients that launch the process themselves.
+The service restarts the server when it exits and runs it at login. The plist
+points at `~/.local/bin/tabsmith`, so reinstall after moving the checkout, and
+`TABSMITH_*` environment overrides set at install time are baked into the plist.
+Logs land in `~/Library/Logs/tabsmith.{stdout,stderr}.log`.
+
+### Point a client at it
+
+`tabsmith mcp --stdio` (or `tabsmith stdio`) serves the same tools over stdio
+for clients that launch the process themselves.
 
 ### OpenCode V2
 
