@@ -22,7 +22,7 @@ No cookie export. No second login. No separate browser to keep in sync.
 It speaks MCP over stdio, so OpenCode, Claude Code, Cursor, Codex and any other
 MCP client can use it. Everything stays on `127.0.0.1`.
 
-[Install](#install) · [Pairing](#pairing) · [MCP setup](#mcp-setup) · [Tools](#tools) · [How it works](#how-it-works) · [Security](#security) · [Guidelines](docs/guidelines.md)
+[Install](#install) · [Pairing](#pairing) · [MCP setup](#mcp-setup) · [CLI](#cli) · [Tools](#tools) · [How it works](#how-it-works) · [Security](#security) · [Guidelines](docs/guidelines.md)
 
 > **Are you an AI agent?** Read [AGENTS.md](AGENTS.md), then run `bun run check`
 > before calling a change done.
@@ -176,6 +176,27 @@ bun run build
 ./dist/tabsmith mcp
 ```
 
+## CLI
+
+Every MCP tool is also a CLI command, so you can drive the browser with no agent
+in the loop. Commands proxy to whichever process owns the bridge.
+
+```bash
+tabsmith status
+tabsmith tabs
+tabsmith open https://example.com
+tabsmith snapshot                  # elements with refs: e1, e2, ...
+tabsmith pointer --ref e3 --click
+tabsmith pointer --ref e5 --text "hello"
+tabsmith text
+tabsmith navigate https://example.com --tab 123
+tabsmith screenshot --out shot.png
+```
+
+`--json` prints the tool result metadata and content as JSON. Commands exit `1`
+on failure and print the error to stderr. `tabsmith screenshot --out -` writes
+the PNG to stdout.
+
 ## Tools
 
 | Tool | Purpose |
@@ -250,7 +271,8 @@ ceilings, and current debt are in [docs/guidelines.md](docs/guidelines.md).
 
 M2 of the standalone port. Implemented: pairing, auth, heartbeat, reconnect,
 tab listing/opening/grouping, snapshots, pointer/click/type, text, navigation,
-screenshots, shared owner/proxy behavior, and MCP over streamable HTTP.
+screenshots, shared owner/proxy behavior, MCP over streamable HTTP, and a CLI
+for every tool.
 
 Not yet implemented: per-origin consent prompts, allowlists, upload/download
 restrictions, network and console tools, and a packaged Chrome Web Store release.
