@@ -1,5 +1,6 @@
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
+import { bestEffort } from "./best-effort.ts"
 
 type Store = Record<string, unknown>
 
@@ -27,7 +28,7 @@ export function createFileStorage(file: string): Storage {
     writing = writing.then(async () => {
       await mkdir(path.dirname(file), { recursive: true })
       await writeFile(file, `${JSON.stringify(store, null, 2)}\n`, { mode: 0o600 })
-      await chmod(file, 0o600).catch(() => {})
+      await bestEffort("tightening the state file permissions", () => chmod(file, 0o600))
     })
     return writing
   }

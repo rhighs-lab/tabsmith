@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import path from "node:path"
 import { Effect } from "effect"
+import { bestEffort } from "./best-effort.ts"
 import { asPromiseChannel, createBrowserChannel, type PromiseBrowserChannel } from "./channel.ts"
 import { bridgePort, EXTENSION_ORIGIN, extensionPath, stateFile, storageFile } from "./config.ts"
 import { startHttp, startStdio } from "./server.ts"
@@ -138,7 +139,7 @@ const printStatus = async (json: boolean) => {
     if (value.error) console.log(`error: ${value.error}`)
     for (const event of value.events.slice(-6)) console.log(`event: ${event}`)
   } finally {
-    await channel.stop().catch(() => {})
+    await bestEffort("releasing the browser bridge", () => channel.stop())
   }
 }
 
@@ -162,7 +163,7 @@ const pair = async () => {
     console.log("Pairing code expired before the extension connected.")
     process.exitCode = 1
   } finally {
-    await channel.stop().catch(() => {})
+    await bestEffort("releasing the browser bridge", () => channel.stop())
   }
 }
 
@@ -174,7 +175,7 @@ const withTool = async (
   try {
     return printResult(await action({ channel }), json)
   } finally {
-    await channel.stop().catch(() => {})
+    await bestEffort("releasing the browser bridge", () => channel.stop())
   }
 }
 
@@ -217,7 +218,7 @@ const screenshot = async (flags: ParsedArgs["flags"], tabId: number | undefined)
     console.log(`${textOf(result)}\nwrote ${target}`)
     return 0
   } finally {
-    await channel.stop().catch(() => {})
+    await bestEffort("releasing the browser bridge", () => channel.stop())
   }
 }
 

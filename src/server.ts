@@ -3,6 +3,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js"
 import { Effect } from "effect"
 import { z } from "zod"
+import { bestEffort } from "./best-effort.ts"
 import { asPromiseChannel, createBrowserChannel } from "./channel.ts"
 import {
   bridgePort,
@@ -220,8 +221,8 @@ export async function startStdio(): Promise<void> {
   )
 
   const shutdown = async () => {
-    await state.channel.stop().catch(() => {})
-    await server.close().catch(() => {})
+    await bestEffort("stopping the channel", () => state.channel.stop())
+    await bestEffort("closing the MCP server", () => server.close())
     process.exit(0)
   }
   process.on("SIGINT", shutdown)
@@ -287,7 +288,7 @@ export async function serveHttp(
       const response = await session.transport.handleRequest(request)
       if (request.method === "DELETE") {
         sessions.delete(sessionId)
-        await session.server.close().catch(() => {})
+        await bestEffort("closing the MCP session", () => session.server.close())
       }
       return response
     }
@@ -302,10 +303,11 @@ export async function serveHttp(
   })
 
   const stop = async () => {
-    for (const session of sessions.values()) await session.server.close().catch(() => {})
+    for (const session of sessions.values())
+      await bestEffort("closing an MCP session", () => session.server.close())
     sessions.clear()
     await http.stop()
-    await state.channel.stop().catch(() => {})
+    await bestEffort("stopping the channel", () => state.channel.stop())
   }
 
   const bound = http.port
