@@ -5,10 +5,12 @@ import {
   checkComments,
   checkLoopback,
   checkStdout,
+  checkSurfaceParity,
   checkToolSurface,
   checkUnsafePatterns,
   checkZodBoundary,
   MAX_SOURCE_LINES,
+  TOOL_COMMANDS,
 } from "../scripts/guards.ts"
 
 const tools = [
@@ -106,6 +108,20 @@ describe("guards", () => {
     expect(checkToolSurface(base()).ok).toBe(true)
     expect(
       checkToolSurface(withFile("src/server.ts", 'server.registerTool("browser_status"')).ok,
+    ).toBe(false)
+  })
+
+  test("surface parity requires a CLI command for every MCP tool", () => {
+    const commands = Object.values(TOOL_COMMANDS)
+    const covered = new Map(base())
+    covered.set(
+      "src/cli.ts",
+      `console.log('x')\n${commands.map((command) => `case "${command}":`).join("\n")}`,
+    )
+    expect(checkSurfaceParity(covered).ok).toBe(true)
+    expect(checkSurfaceParity(withFile("src/cli.ts", 'case "status":')).ok).toBe(false)
+    expect(
+      checkSurfaceParity(withFile("src/server.ts", 'server.registerTool("browser_extra"')).ok,
     ).toBe(false)
   })
 

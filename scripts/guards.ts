@@ -197,6 +197,45 @@ export function checkToolSurface(files: Files): GuardResult {
   return result(errors)
 }
 
+/** The CLI command that exposes each MCP tool. Both surfaces move together (GEN-EP-012). */
+export const TOOL_COMMANDS: Readonly<Record<string, string>> = {
+  browser_status: "status",
+  browser_pair: "pair",
+  browser_tabs: "tabs",
+  browser_open: "open",
+  browser_group: "group",
+  browser_snapshot: "snapshot",
+  browser_pointer: "pointer",
+  browser_text: "text",
+  browser_navigate: "navigate",
+  browser_screenshot: "screenshot",
+}
+
+export function checkSurfaceParity(files: Files): GuardResult {
+  const errors: string[] = []
+  const server = files.get("src/server.ts")
+  const cli = files.get("src/cli.ts")
+  if (server === undefined || cli === undefined)
+    return result(["src/server.ts and src/cli.ts are required for surface parity"])
+
+  const tools = [...server.matchAll(/registerTool\(\s*"([^"]+)"/g)].map((match) => match[1] ?? "")
+  const commands = new Set([...cli.matchAll(/case "([^"]+)":/g)].map((match) => match[1] ?? ""))
+
+  for (const tool of tools) {
+    const command = TOOL_COMMANDS[tool]
+    if (command === undefined) errors.push(`MCP tool ${tool} has no CLI command mapping`)
+    else if (!commands.has(command))
+      errors.push(`MCP tool ${tool} needs a CLI "case "${command}":"`)
+  }
+
+  for (const [tool, command] of Object.entries(TOOL_COMMANDS)) {
+    if (!tools.includes(tool))
+      errors.push(`CLI command "${command}" maps to missing MCP tool ${tool}`)
+  }
+
+  return result(errors)
+}
+
 export function checkBrand(files: Files): GuardResult {
   const errors: string[] = []
   const manifestText = files.get("extension/manifest.json")
@@ -254,6 +293,7 @@ const main = async () => {
     ["comments", checkComments(files)],
     ["ceilings", checkCeilings(files, dependencies)],
     ["tool surface", checkToolSurface(files)],
+    ["surface parity", checkSurfaceParity(files)],
     ["brand", checkBrand(files)],
   ] as const
 

@@ -15,7 +15,7 @@ This repository applies the Superaligned guideline catalog from `~/repos/guideli
 | Unsafe type patterns | `GEN-TS-003` | `scripts/guards.ts` refuses `any`, forced casts, non-null assertions, empty catches |
 | Comments | `GEN-CS-001`, `GEN-CS-002` | `scripts/guards.ts` refuses commented-out code, section banners, and more than 80 comment lines per file, and requires the security rationale comments |
 | Numeric ceilings | `GEN-EP-006` | `scripts/guards.ts`: 600 source lines, 600 extension lines, 4 runtime dependencies |
-| Tool surface parity | `GEN-EP-012` | `scripts/guards.ts` requires the full unique tool set |
+| Surface parity | `GEN-EP-012` | `scripts/guards.ts` requires the full unique tool set and a CLI command for every MCP tool |
 | Brand and icons | local invariant | `scripts/guards.ts` |
 | Tests | `GEN-CS-013`, `GEN-EP-009` | `bun test` plus `bun run e2e:chrome` against real Chrome |
 
