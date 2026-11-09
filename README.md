@@ -95,16 +95,25 @@ tabsmith status
 
 ## MCP setup
 
-The server speaks MCP over stdio. Point your client at the CLI.
+`tabsmith mcp` serves MCP over HTTP at `http://127.0.0.1:47390/mcp`, using the
+streamable HTTP transport with one session per client. It binds loopback only.
+Start it once and leave it running; every local client connects to that URL.
+
+```bash
+tabsmith mcp
+```
+
+`tabsmith mcp --stdio` (or `tabsmith stdio`) serves the same tools over stdio for
+clients that launch the process themselves.
 
 ### OpenCode V2
 
 ```bash
-opencode mcp add browser -- bun /Users/rhighs/repos/tabsmith/src/cli.ts mcp
+opencode mcp add browser --url http://127.0.0.1:47390/mcp
 opencode mcp list
 ```
 
-Or in `opencode.jsonc`:
+Or in `opencode.json`:
 
 ```jsonc
 {
@@ -112,8 +121,8 @@ Or in `opencode.jsonc`:
   "mcp": {
     "servers": {
       "browser": {
-        "type": "local",
-        "command": ["bun", "/Users/rhighs/repos/tabsmith/src/cli.ts", "mcp"]
+        "type": "remote",
+        "url": "http://127.0.0.1:47390/mcp"
       }
     }
   }
@@ -123,7 +132,7 @@ Or in `opencode.jsonc`:
 ### Claude Code
 
 ```bash
-claude mcp add browser -- bun /Users/rhighs/repos/tabsmith/src/cli.ts mcp
+claude mcp add --transport http browser http://127.0.0.1:47390/mcp
 ```
 
 ### Generic MCP JSON
@@ -132,12 +141,33 @@ claude mcp add browser -- bun /Users/rhighs/repos/tabsmith/src/cli.ts mcp
 {
   "mcpServers": {
     "browser": {
-      "command": "bun",
-      "args": ["/Users/rhighs/repos/tabsmith/src/cli.ts", "mcp"]
+      "type": "http",
+      "url": "http://127.0.0.1:47390/mcp"
     }
   }
 }
 ```
+
+### stdio clients
+
+```bash
+claude mcp add browser -- tabsmith mcp --stdio
+```
+
+```json
+{
+  "mcpServers": {
+    "browser": {
+      "command": "tabsmith",
+      "args": ["mcp", "--stdio"]
+    }
+  }
+}
+```
+
+`TABSMITH_MCP_PORT` and `TABSMITH_MCP_PATH` move the HTTP endpoint. It uses the
+same bridge as every other local process, so an HTTP server and a stdio server
+on the same machine share one extension connection.
 
 ### Standalone binary
 
@@ -186,6 +216,8 @@ the port. If the owner goes away, the next caller takes over.
 ## Security
 
 - The bridge binds `127.0.0.1` only.
+- The MCP HTTP endpoint binds `127.0.0.1` only and carries no separate token. Any
+  process running as you can call it, same as the CLI.
 - The WebSocket upgrade requires the exact `chrome-extension://<id>` origin.
 - Pairing uses a random token in the first message, compared in constant time.
 - The owner record and token store are written with mode `0600`.
@@ -218,7 +250,7 @@ ceilings, and current debt are in [docs/guidelines.md](docs/guidelines.md).
 
 M2 of the standalone port. Implemented: pairing, auth, heartbeat, reconnect,
 tab listing/opening/grouping, snapshots, pointer/click/type, text, navigation,
-screenshots, and shared owner/proxy behavior.
+screenshots, shared owner/proxy behavior, and MCP over streamable HTTP.
 
 Not yet implemented: per-origin consent prompts, allowlists, upload/download
 restrictions, network and console tools, and a packaged Chrome Web Store release.

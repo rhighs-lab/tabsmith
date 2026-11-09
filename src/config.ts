@@ -6,6 +6,9 @@ export const APP_ID = "tabsmith"
 /** Loopback port for the extension bridge; TABSMITH_PORT overrides it (0 = ephemeral, tests). */
 export const DEFAULT_PORT = 47389
 
+/** Loopback port for the MCP HTTP endpoint; TABSMITH_MCP_PORT overrides it. */
+export const DEFAULT_MCP_PORT = 47390
+
 /** Stable across unpacked loads (pinned by the manifest "key"). */
 export const EXTENSION_ID = "moobnapcoklddmjmhbgpmpibpmjfimdd"
 
@@ -16,6 +19,24 @@ export function bridgePort(): number {
   if (raw === undefined) return DEFAULT_PORT
   const port = Number(raw)
   return Number.isInteger(port) && port >= 0 && port < 65536 ? port : DEFAULT_PORT
+}
+
+export function mcpPort(): number {
+  const raw = process.env.TABSMITH_MCP_PORT
+  if (raw === undefined) return DEFAULT_MCP_PORT
+  const port = Number(raw)
+  return Number.isInteger(port) && port >= 0 && port < 65536 ? port : DEFAULT_MCP_PORT
+}
+
+/** Always loopback: the MCP endpoint is for local clients only. */
+export function mcpHost(): string {
+  return "127.0.0.1"
+}
+
+export function mcpPath(): string {
+  const raw = process.env.TABSMITH_MCP_PATH
+  if (raw === undefined || !raw.startsWith("/")) return "/mcp"
+  return raw
 }
 
 export function dataDir(): string {

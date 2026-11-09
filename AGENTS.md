@@ -40,6 +40,7 @@ Do not call a change done on a subset of the gate.
 ## Repository rules
 
 - The bridge binds `127.0.0.1` only. Never add a wildcard bind.
+- The MCP HTTP transport binds `127.0.0.1` only and keeps one session per client. `--stdio` remains available for clients that launch the process.
 - Pairing is required. The extension origin is pinned. Do not add a URL-parameter bypass.
 - MCP owns stdout. Runtime logging goes to stderr; only `src/cli.ts` writes human output to stdout.
 - `zod` is allowed only at the MCP SDK boundary in `src/server.ts` (`GEN-TS-001` allowlist). Do not import another schema library.

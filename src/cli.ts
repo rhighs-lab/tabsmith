@@ -3,7 +3,7 @@ import path from "node:path"
 import { Effect } from "effect"
 import { createBrowserChannel } from "./channel.ts"
 import { bridgePort, EXTENSION_ORIGIN, extensionPath, stateFile, storageFile } from "./config.ts"
-import { start as startMcp } from "./server.ts"
+import { startHttp, startStdio } from "./server.ts"
 import { createFileStorage } from "./storage.ts"
 
 const TOKEN_KEY = "extension-token"
@@ -33,7 +33,10 @@ const channelOptions = () => {
 const usage = `tabsmith ${VERSION}
 
 Usage:
-  tabsmith mcp             Start the MCP server on stdio (default)
+  tabsmith mcp             Serve MCP over HTTP on 127.0.0.1 (default)
+  tabsmith mcp --stdio     Serve MCP on stdio instead
+  tabsmith http            Alias for "tabsmith mcp"
+  tabsmith stdio           Alias for "tabsmith mcp --stdio"
   tabsmith pair            Print a pairing code and wait for Chrome
   tabsmith status          Show bridge and extension state
   tabsmith extension-path  Print the unpacked Chrome extension path
@@ -90,8 +93,14 @@ const main = async () => {
   const command = process.argv[2] ?? "mcp"
   switch (command) {
     case "mcp":
-    case "serve":
-      await startMcp()
+      if (process.argv.includes("--stdio")) await startStdio()
+      else await startHttp()
+      return
+    case "http":
+      await startHttp()
+      return
+    case "stdio":
+      await startStdio()
       return
     case "pair":
       await pair()

@@ -1,9 +1,18 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js"
 import { Effect } from "effect"
 import { z } from "zod"
 import { asPromiseChannel, createBrowserChannel } from "./channel.ts"
-import { bridgePort, EXTENSION_ORIGIN, stateFile, storageFile } from "./config.ts"
+import {
+  bridgePort,
+  EXTENSION_ORIGIN,
+  mcpHost,
+  mcpPath,
+  mcpPort,
+  stateFile,
+  storageFile,
+} from "./config.ts"
 import { createFileStorage } from "./storage.ts"
 import type { ToolResult } from "./tools.ts"
 import * as browser from "./tools.ts"
@@ -16,7 +25,7 @@ const asResult = (result: ToolResult) => ({ content: result.content })
 // MCP owns stdout; every runtime log goes to stderr.
 const log = (message: string) => console.error(`[tabsmith] ${message}`)
 
-export async function start(): Promise<void> {
+const createState = async (): Promise<browser.ToolState> => {
   const storage = createFileStorage(storageFile())
   const channel = asPromiseChannel(
     await Effect.runPromise(
@@ -36,8 +45,10 @@ export async function start(): Promise<void> {
       }),
     ),
   )
+  return { channel }
+}
 
-  const state: browser.ToolState = { channel }
+export const createMcpServer = (state: browser.ToolState): McpServer => {
   const server = new McpServer({ name: "tabsmith", version: VERSION })
 
   server.registerTool(
@@ -196,15 +207,121 @@ export async function start(): Promise<void> {
     async ({ tabId }) => asResult(await browser.screenshot(state, tabId)),
   )
 
+  return server
+}
+
+export async function startStdio(): Promise<void> {
+  const state = await createState()
+  const server = createMcpServer(state)
   const transport = new StdioServerTransport()
   await server.connect(transport)
   log(
-    `MCP server ready on stdio (bridge port ${channel.mode === "unavailable" ? "unavailable" : bridgePort()})`,
+    `MCP server ready on stdio (bridge port ${state.channel.mode === "unavailable" ? "unavailable" : bridgePort()})`,
   )
 
   const shutdown = async () => {
-    await channel.stop().catch(() => {})
+    await state.channel.stop().catch(() => {})
     await server.close().catch(() => {})
+    process.exit(0)
+  }
+  process.on("SIGINT", shutdown)
+  process.on("SIGTERM", shutdown)
+}
+
+type HttpSession = {
+  readonly server: McpServer
+  readonly transport: WebStandardStreamableHTTPServerTransport
+}
+
+const rpcError = (status: number, message: string): Response =>
+  Response.json({ jsonrpc: "2.0", error: { code: -32000, message }, id: null }, { status })
+
+export type HttpServer = {
+  readonly port: number
+  readonly url: string
+  readonly stop: () => Promise<void>
+}
+
+export async function serveHttp(
+  options: { readonly port?: number; readonly path?: string } = {},
+): Promise<HttpServer> {
+  const state = await createState()
+  const sessions = new Map<string, HttpSession>()
+  const path = options.path ?? mcpPath()
+
+  const openSession = async (): Promise<WebStandardStreamableHTTPServerTransport> => {
+    const server = createMcpServer(state)
+    const transport: WebStandardStreamableHTTPServerTransport =
+      new WebStandardStreamableHTTPServerTransport({
+        sessionIdGenerator: () => crypto.randomUUID(),
+        onsessioninitialized: (sessionId) => {
+          sessions.set(sessionId, { server, transport })
+        },
+        onsessionclosed: (sessionId) => {
+          sessions.delete(sessionId)
+        },
+      })
+    transport.onclose = () => {
+      const sessionId = transport.sessionId
+      if (sessionId !== undefined) sessions.delete(sessionId)
+    }
+    await server.connect(transport)
+    return transport
+  }
+
+  const handle = async (request: Request): Promise<Response> => {
+    if (new URL(request.url).pathname !== path) return rpcError(404, "not found")
+    const sessionId = request.headers.get("mcp-session-id") ?? undefined
+
+    if (request.method === "POST") {
+      if (sessionId === undefined) return (await openSession()).handleRequest(request)
+      const session = sessions.get(sessionId)
+      if (session === undefined) return rpcError(404, "unknown session")
+      return session.transport.handleRequest(request)
+    }
+
+    if (request.method === "GET" || request.method === "DELETE") {
+      if (sessionId === undefined) return rpcError(400, "missing mcp-session-id")
+      const session = sessions.get(sessionId)
+      if (session === undefined) return rpcError(400, "unknown mcp-session-id")
+      const response = await session.transport.handleRequest(request)
+      if (request.method === "DELETE") {
+        sessions.delete(sessionId)
+        await session.server.close().catch(() => {})
+      }
+      return response
+    }
+
+    return rpcError(405, "method not allowed")
+  }
+
+  const http = Bun.serve({
+    hostname: mcpHost(),
+    port: options.port ?? mcpPort(),
+    fetch: handle,
+  })
+
+  const stop = async () => {
+    for (const session of sessions.values()) await session.server.close().catch(() => {})
+    sessions.clear()
+    await http.stop()
+    await state.channel.stop().catch(() => {})
+  }
+
+  const bound = http.port
+  if (bound === undefined) {
+    await stop()
+    throw new Error("the MCP HTTP server did not report a port")
+  }
+  return { port: bound, url: `http://${mcpHost()}:${bound}${path}`, stop }
+}
+
+export async function startHttp(): Promise<void> {
+  const server = await serveHttp()
+  log(`MCP server ready over HTTP at ${server.url}`)
+
+  const shutdown = async () => {
+    await server.stop()
     process.exit(0)
   }
   process.on("SIGINT", shutdown)
