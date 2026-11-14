@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo.svg" alt="Tabsmith" width="104" height="104">
+  <img src="assets/banner.png" alt="Tabsmith" width="640" height="320">
 </p>
 
 <p align="center">
