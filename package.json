@@ -20,6 +20,7 @@
     "pair": "bun run src/cli.ts pair",
     "status": "bun run src/cli.ts status",
     "build": "bun build --compile src/cli.ts --outfile dist/tabsmith",
+    "pack:extension": "bun run scripts/pack-extension.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit",
     "check:biome": "biome check .",

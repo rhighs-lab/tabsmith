@@ -72,6 +72,21 @@ Load the extension:
 The extension ID is pinned by the manifest key:
 `moobnapcoklddmjmhbgpmpibpmjfimdd`.
 
+### Chrome Web Store package
+
+```bash
+bun run pack:extension
+```
+
+This writes `dist/tabsmith-browser-bridge-<version>.zip` from `extension/`
+without the manifest `key`; the store signs the item with its own key. Bump
+`version` in `extension/manifest.json` before each upload.
+
+After the first upload, open the item's **Package** tab, click **View public
+key**, and put the key body in the manifest `key`. Unpacked and store builds then
+share the store's ID; set `EXTENSION_ID` in `src/config.ts` to it so the bridge
+keeps one pinned origin.
+
 ## Pairing
 
 Open the extension popup and click **Connect to Tabsmith**. A local approval
@@ -289,4 +304,4 @@ screenshots, shared owner/proxy behavior, MCP over streamable HTTP, and a CLI
 for every tool.
 
 Not yet implemented: per-origin consent prompts, allowlists, upload/download
-restrictions, network and console tools, and a packaged Chrome Web Store release.
+restrictions, network and console tools, and a published Chrome Web Store listing.
