@@ -13,12 +13,12 @@ import {
   mcpPort,
   stateFile,
   storageFile,
+  VERSION,
 } from "./config.ts"
 import { createFileStorage } from "./storage.ts"
 import type { ToolResult } from "./tools.ts"
 import * as browser from "./tools.ts"
 
-const VERSION = "0.1.0"
 const TOKEN_KEY = "extension-token"
 
 const asResult = (result: ToolResult) => ({ content: result.content })

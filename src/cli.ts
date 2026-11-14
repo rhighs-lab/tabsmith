@@ -4,7 +4,14 @@ import path from "node:path"
 import { Effect } from "effect"
 import { bestEffort } from "./best-effort.ts"
 import { asPromiseChannel, createBrowserChannel, type PromiseBrowserChannel } from "./channel.ts"
-import { bridgePort, EXTENSION_ORIGIN, extensionPath, stateFile, storageFile } from "./config.ts"
+import {
+  bridgePort,
+  EXTENSION_ORIGIN,
+  extensionPath,
+  stateFile,
+  storageFile,
+  VERSION,
+} from "./config.ts"
 import { startHttp, startStdio } from "./server.ts"
 import { readStatus, removePlist, restart, servicePlan, unload, writePlist } from "./service.ts"
 import { createFileStorage } from "./storage.ts"
@@ -12,7 +19,6 @@ import type { ToolResult } from "./tools.ts"
 import * as browser from "./tools.ts"
 
 const TOKEN_KEY = "extension-token"
-const VERSION = "0.1.0"
 
 const log = (message: string) => console.error(`[tabsmith] ${message}`)
 const run = Effect.runPromise

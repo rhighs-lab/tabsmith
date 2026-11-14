@@ -263,6 +263,33 @@ export function checkBrand(files: Files): GuardResult {
   return result(errors)
 }
 
+export const SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?$/
+
+const parseJson = (text: string | undefined): Record<string, unknown> | null => {
+  try {
+    const value: unknown = JSON.parse(text ?? "")
+    return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null
+  } catch {
+    return null
+  }
+}
+
+// Chrome versions are dot-separated integers, so the rc suffix lives in version_name.
+export function checkVersion(files: Files): GuardResult {
+  const pkg = parseJson(files.get("package.json"))
+  const manifest = parseJson(files.get("extension/manifest.json"))
+  if (!pkg || !manifest) return result(["package.json and extension/manifest.json must be JSON"])
+  const version = String(pkg.version)
+  const match = SEMVER.exec(version)
+  if (!match) return result([`package.json version ${version} must be X.Y.Z or X.Y.Z-rc.N`])
+  const errors: string[] = []
+  const core = `${match[1]}.${match[2]}.${match[3]}`
+  if (manifest.version !== core) errors.push(`extension manifest version must be ${core}`)
+  if (manifest.version_name !== version)
+    errors.push(`extension manifest version_name must be ${version}`)
+  return result(errors)
+}
+
 async function walk(root: string, prefix = ""): Promise<Files> {
   const files = new Map<string, string>()
   for (const entry of await readdir(path.join(root, prefix), { withFileTypes: true })) {
@@ -295,6 +322,7 @@ const main = async () => {
     ["tool surface", checkToolSurface(files)],
     ["surface parity", checkSurfaceParity(files)],
     ["brand", checkBrand(files)],
+    ["version", checkVersion(files)],
   ] as const
 
   let failed = false

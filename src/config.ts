@@ -1,7 +1,11 @@
+import { existsSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import pkg from "../package.json" with { type: "json" }
 
 export const APP_ID = "tabsmith"
+
+export const VERSION = pkg.version
 
 /** Loopback port for the extension bridge; TABSMITH_PORT overrides it (0 = ephemeral, tests). */
 export const DEFAULT_PORT = 47389
@@ -59,6 +63,8 @@ export function storageFile(): string {
   return path.join(dataDir(), "state.json")
 }
 
+/** A compiled binary has no checkout beside it; install.sh puts the extension in the data dir. */
 export function extensionPath(): string {
-  return path.resolve(import.meta.dir, "..", "extension")
+  const checkout = path.resolve(import.meta.dir, "..", "extension")
+  return existsSync(checkout) ? checkout : path.join(dataDir(), "extension")
 }

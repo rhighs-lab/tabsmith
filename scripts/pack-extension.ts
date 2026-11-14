@@ -8,7 +8,11 @@ const manifest: Record<string, unknown> = JSON.parse(
   await readFile(path.join(src, "manifest.json"), "utf8"),
 )
 const { key: _, ...store } = manifest
-const out = path.join(root, "dist", `tabsmith-browser-bridge-${String(manifest.version)}.zip`)
+const out = path.join(
+  root,
+  "dist",
+  `tabsmith-browser-bridge-${String(manifest.version_name ?? manifest.version)}.zip`,
+)
 
 const tmp = await mkdtemp(path.join(os.tmpdir(), "tabsmith-pack-"))
 try {

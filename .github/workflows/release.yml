@@ -1,0 +1,54 @@
+name: release
+
+# A v* tag builds tabsmith for each target and attaches
+# tabsmith-<tag>-<target>.tar.gz (binary plus the unpacked extension), the
+# Chrome Web Store zip and SHA256SUMS to a GitHub release, which install.sh
+# downloads. Tags with an -rc.N suffix publish as prereleases.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    # macOS builds and ad-hoc signs the darwin binaries natively; Linux cross-compiles.
+    runs-on: macos-14
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - run: bun install --frozen-lockfile
+      - name: Tag matches package.json
+        run: |
+          want="v$(bun -e 'console.log((await Bun.file("package.json").json()).version)')"
+          [ "$GITHUB_REF_NAME" = "$want" ] || { echo "tag $GITHUB_REF_NAME does not match $want" >&2; exit 1; }
+      - run: bun run check
+      - name: Build
+        run: |
+          set -eu
+          for pair in aarch64-apple-darwin:bun-darwin-arm64 x86_64-apple-darwin:bun-darwin-x64 \
+                      aarch64-unknown-linux-gnu:bun-linux-arm64 x86_64-unknown-linux-gnu:bun-linux-x64; do
+            target="${pair%%:*}"
+            name="tabsmith-${GITHUB_REF_NAME}-${target}"
+            mkdir -p "$name"
+            bun build --compile --target="${pair##*:}" src/cli.ts --outfile "$name/tabsmith"
+            case "$target" in *apple-darwin) codesign --force --sign - "$name/tabsmith" ;; esac
+            cp -R extension README.md LICENSE "$name"/
+            tar -czf "$name.tar.gz" "$name"
+          done
+          bun run pack:extension
+          cp dist/tabsmith-browser-bridge-*.zip "tabsmith-browser-bridge-${GITHUB_REF_NAME}.zip"
+          shasum -a 256 tabsmith-*.tar.gz tabsmith-browser-bridge-*.zip > SHA256SUMS
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pre=""
+          case "$GITHUB_REF_NAME" in *-rc.*) pre="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes $pre \
+            tabsmith-*.tar.gz "tabsmith-browser-bridge-${GITHUB_REF_NAME}.zip" SHA256SUMS

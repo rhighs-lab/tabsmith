@@ -8,6 +8,7 @@ import {
   checkSurfaceParity,
   checkToolSurface,
   checkUnsafePatterns,
+  checkVersion,
   checkZodBoundary,
   MAX_SOURCE_LINES,
   TOOL_COMMANDS,
@@ -132,5 +133,18 @@ describe("guards", () => {
     manifest.name = "Old Name"
     files.set("extension/manifest.json", JSON.stringify(manifest))
     expect(checkBrand(files).ok).toBe(false)
+  })
+
+  test("version keeps package.json and the manifest in step", () => {
+    const files = (pkg: string, version: string, name: string) =>
+      new Map([
+        ["package.json", JSON.stringify({ version: pkg })],
+        ["extension/manifest.json", JSON.stringify({ version, version_name: name })],
+      ])
+    expect(checkVersion(files("0.4.0-rc.1", "0.4.0", "0.4.0-rc.1")).ok).toBe(true)
+    expect(checkVersion(files("0.4.0", "0.4.0", "0.4.0")).ok).toBe(true)
+    expect(checkVersion(files("0.4.0-rc.1", "0.4.0.1", "0.4.0-rc.1")).ok).toBe(false)
+    expect(checkVersion(files("0.4.0-rc.2", "0.4.0", "0.4.0-rc.1")).ok).toBe(false)
+    expect(checkVersion(files("0.4.0-beta", "0.4.0", "0.4.0-beta")).ok).toBe(false)
   })
 })

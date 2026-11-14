@@ -1,6 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Tabsmith">
-  <rect width="512" height="512" rx="112" fill="#08080a"/>
-  <path d="M104 104h304a16 16 0 0 1 16 16v40a16 16 0 0 1-16 16H104a16 16 0 0 1-16-16v-40a16 16 0 0 1 16-16z" fill="none" stroke="#2c2c36" stroke-width="12"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="80 96 352 272" width="1056" height="816">
+  <path d="M104 104h304a16 16 0 0 1 16 16v40a16 16 0 0 1-16 16H104a16 16 0 0 1-16-16v-40a16 16 0 0 1 16-16z" fill="none" stroke="#a1a1aa" stroke-width="12"/>
   <circle cx="392" cy="140" r="10" fill="#ef6642"/>
   <path d="M136 184h240a12 12 0 0 1 12 12v20a12 12 0 0 1-12 12H190l-30 20-10-20h-14a12 12 0 0 1-12-12v-20a12 12 0 0 1 12-12z" fill="#f4f4f5"/>
   <path d="M232 228h48v84h-48z" fill="#f4f4f5"/>
