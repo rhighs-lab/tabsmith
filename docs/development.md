@@ -27,9 +27,12 @@ drift.
 
 ## Releasing
 
+Releases are cut and published from a local machine; there is no hosted CI.
+
 ```bash
 bun run release 0.4.0-rc.2
-git push origin main v0.4.0-rc.2
+git push origin main
+bun run publish v0.4.0-rc.2
 ```
 
 `bun run release` needs a clean tree and [git-cliff](https://git-cliff.org). It
@@ -37,9 +40,10 @@ sets the version in `package.json` and the manifest, regenerates
 `CHANGELOG.md` from the conventional commits, commits
 `chore(release): vX.Y.Z[-rc.N]`, and creates the annotated tag.
 
-Pushing the tag runs `.github/workflows/release.yml`: it checks the tag against
-`package.json`, runs the gate, compiles `tabsmith` for macOS and Linux on arm64
-and x86_64, and publishes a GitHub release with
+`bun run publish` needs macOS (for ad-hoc `codesign`) and a logged-in `gh`. It
+checks the tag out into a temporary worktree, runs the gate there, compiles
+`tabsmith` for macOS and Linux on arm64 and x86_64, pushes the tag, and creates
+a GitHub release with the tag's `CHANGELOG.md` section as notes and
 `tabsmith-<tag>-<target>.tar.gz` (binary, unpacked extension, README, license),
 `tabsmith-browser-bridge-<tag>.zip` for the Chrome Web Store, and `SHA256SUMS`.
 Release candidates publish as prereleases. [install.sh](../install.sh) installs

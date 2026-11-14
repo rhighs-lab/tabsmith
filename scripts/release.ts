@@ -46,7 +46,7 @@ const main = async () => {
   git("add", "package.json", "extension/manifest.json", "CHANGELOG.md")
   git("commit", "-m", `chore(release): ${tag}`)
   git("tag", "-a", tag, "-m", tag)
-  console.log(`tagged ${tag}; publish with: git push origin main ${tag}`)
+  console.log(`tagged ${tag}; publish with: git push origin main && bun run publish ${tag}`)
 }
 
 await main().catch((err: unknown) => {

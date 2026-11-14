@@ -19,7 +19,6 @@
   <a href="docs/development.md">Development</a> ·
   <a href="CHANGELOG.md">Changelog</a>
   <br>
-  <a href="https://github.com/superaligned-to/tabsmith/actions/workflows/check.yml"><img alt="Check status" src="https://github.com/superaligned-to/tabsmith/actions/workflows/check.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
 </p>
 

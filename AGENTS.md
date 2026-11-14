@@ -50,7 +50,7 @@ Do not call a change done on a subset of the gate.
 - Keep source files at or below 600 lines and extension files at or below 600 lines.
 - Comments explain why, not what. Do not add section banners, commented-out code, or step narration. The guard caps comment lines at 80 per file and requires the security rationale comments.
 - The extension is `Tabsmith Browser Bridge`. Do not reintroduce old product names.
-- Versions are semver, `X.Y.Z` or `X.Y.Z-rc.N`, held in `package.json`. Cut releases with `bun run release <version>`, never by hand-editing the version or tagging directly. See `docs/development.md`.
+- Versions are semver, `X.Y.Z` or `X.Y.Z-rc.N`, held in `package.json`. Cut releases with `bun run release <version>` and publish them from a local machine with `bun run publish v<version>`; there is no hosted CI. Never hand-edit the version or tag directly. See `docs/development.md`.
 
 ## Known debt
 
