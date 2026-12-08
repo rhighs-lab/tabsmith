@@ -5,14 +5,14 @@
 From a release:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/superaligned-to/tabsmith/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/rhighs-lab/tabsmith/main/install.sh | sh
 ```
 
 While the repository is private, fetch the script with a logged-in `gh`, which the
 script also uses for the download:
 
 ```bash
-gh api repos/superaligned-to/tabsmith/contents/install.sh -H "Accept: application/vnd.github.raw" | sh
+gh api repos/rhighs-lab/tabsmith/contents/install.sh -H "Accept: application/vnd.github.raw" | sh
 ```
 
 The script verifies the archive against `SHA256SUMS`, installs the binary to
@@ -24,7 +24,7 @@ The script verifies the archive against `SHA256SUMS`, installs the binary to
 From source:
 
 ```bash
-git clone git@github.com:superaligned-to/tabsmith.git && cd tabsmith
+git clone git@github.com:rhighs-lab/tabsmith.git && cd tabsmith
 ./scripts/install.sh
 ```
 

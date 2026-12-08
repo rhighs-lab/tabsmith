@@ -59,7 +59,7 @@ The tool calls are the real tool surface. The replies are examples. [All tools](
 ## Quickstart
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/superaligned-to/tabsmith/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/rhighs-lab/tabsmith/main/install.sh | sh
 tabsmith service install
 claude mcp add --transport http browser http://127.0.0.1:47390/mcp
 ```

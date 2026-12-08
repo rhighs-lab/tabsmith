@@ -1,12 +1,7 @@
 #!/bin/sh
-# Install tabsmith and its unpacked extension from a GitHub release.
-#   curl -fsSL https://raw.githubusercontent.com/superaligned-to/tabsmith/main/install.sh | sh
-# Env: TABSMITH_VERSION (tag, default latest), TABSMITH_INSTALL_DIR (default ~/.local/bin),
-# TABSMITH_DATA_DIR (default ~/.local/share/tabsmith), and GH_TOKEN or GITHUB_TOKEN
-# (or a logged-in gh) while the repository is private.
 set -eu
 
-repo="${TABSMITH_REPO:-superaligned-to/tabsmith}"
+repo="${TABSMITH_REPO:-rhighs-lab/tabsmith}"
 api_base="${TABSMITH_API:-https://api.github.com}"
 dir="${TABSMITH_INSTALL_DIR:-$HOME/.local/bin}"
 data="${TABSMITH_DATA_DIR:-$HOME/.local/share/tabsmith}"
@@ -45,7 +40,6 @@ fetch() {
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-# releases/latest skips prereleases, so an rc needs TABSMITH_VERSION.
 if [ "$version" = latest ]; then
   release="$api_base/repos/$repo/releases/latest"
 else
@@ -93,7 +87,7 @@ printf 'Installed the extension to %s/extension\n' "$data"
 
 case ":$PATH:" in
   *":$dir:"*) ;;
-  *) printf '\n%s is not on your PATH. Add it:\n  export PATH="%s:$PATH"\n' "$dir" "$dir" ;;
+  *) printf "\n%s is not on your PATH. Add it:\n  export PATH=\"%s:\$PATH\"\n" "$dir" "$dir" ;;
 esac
 
 cat <<EOF
