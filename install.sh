@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-REPO_URL="https://github.com/rhighs-lab/tabsmith"
+REPO_URL="https://github.com/rhighs/tabsmith"
 VERSION="${TABSMITH_VERSION:-latest}"
 INSTALL_DIR="${TABSMITH_INSTALL_DIR:-${HOME}/.local/bin}"
 DATA_DIR="${TABSMITH_DATA_DIR:-${HOME}/.local/share/tabsmith}"

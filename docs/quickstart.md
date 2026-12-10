@@ -5,7 +5,7 @@
 Install the latest release on macOS or Linux:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/rhighs-lab/tabsmith/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/rhighs/tabsmith/main/install.sh | sh
 ```
 
 The installer downloads `tabsmith-<target>.tar.gz` and `checksums.txt`, verifies the SHA-256 digest, installs the binary to `~/.local/bin/tabsmith`, and copies the unpacked Chrome extension to `~/.local/share/tabsmith/extension`. Set `TABSMITH_VERSION=vX.Y.Z` to pin a specific tag, or `TABSMITH_INSTALL_DIR` and `TABSMITH_DATA_DIR` to override the destinations.
@@ -13,7 +13,7 @@ The installer downloads `tabsmith-<target>.tar.gz` and `checksums.txt`, verifies
 From source (requires Bun 1.4+):
 
 ```bash
-git clone https://github.com/rhighs-lab/tabsmith.git && cd tabsmith
+git clone https://github.com/rhighs/tabsmith.git && cd tabsmith
 ./scripts/install.sh
 ```
 

@@ -37,7 +37,7 @@
 macOS and Linux:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/rhighs-lab/tabsmith/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/rhighs/tabsmith/main/install.sh | sh
 ```
 
 Start the local background service (macOS) and register the MCP server:
@@ -50,7 +50,7 @@ claude mcp add --transport http browser http://127.0.0.1:47390/mcp
 
 Load the unpacked extension in Chrome (`chrome://extensions` > **Developer mode** > **Load unpacked**) from the directory printed by `tabsmith extension-path`, open the **Tabsmith Browser Bridge** popup, click **Connect to Tabsmith**, approve on the local page, and confirm with `tabsmith status`.
 
-Building from source requires Bun 1.4+: `git clone https://github.com/rhighs-lab/tabsmith.git && cd tabsmith && ./scripts/install.sh`. See [docs/quickstart.md](docs/quickstart.md) and [docs/mcp.md](docs/mcp.md) for other MCP clients and stdio setups.
+Building from source requires Bun 1.4+: `git clone https://github.com/rhighs/tabsmith.git && cd tabsmith && ./scripts/install.sh`. See [docs/quickstart.md](docs/quickstart.md) and [docs/mcp.md](docs/mcp.md) for other MCP clients and stdio setups.
 
 ## Agent setup prompt
 
@@ -59,7 +59,7 @@ Paste this into any agent with a shell (Claude Code, Codex, OpenCode, OpenClaw, 
 ```text
 Install and set up Tabsmith so you can drive my signed-in Chrome browser locally:
 
-1. Run `curl -fsSL https://raw.githubusercontent.com/rhighs-lab/tabsmith/main/install.sh | sh` and make sure `~/.local/bin` is on `PATH`.
+1. Run `curl -fsSL https://raw.githubusercontent.com/rhighs/tabsmith/main/install.sh | sh` and make sure `~/.local/bin` is on `PATH`.
 2. On macOS, run `tabsmith service install` to keep the local HTTP MCP server running under launchd, and connect this harness to `http://127.0.0.1:47390/mcp` (or `tabsmith mcp --stdio` for stdio clients).
 3. Run `tabsmith extension-path` and guide me to load that folder unpacked in `chrome://extensions` and click Connect to Tabsmith in the popup.
 4. Verify with `tabsmith status` and report the bridge port, extension version, and whether the harness needs a restart.
