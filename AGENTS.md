@@ -54,7 +54,7 @@ Do not call a change done on a subset of the gate.
 - MV3 extension invariants (`WEB-EXT-001`, `WEB-EXT-002`, `WEB-EXT-008`, `WEB-EXT-015`): `manifest_version: 3`, `background.service_worker`, declared icon assets on disk, `tabs` permission, and ephemeral tab-ownership state persisted in `chrome.storage.session`.
 - Ephemeral tabs opened by an agent session default to background (`active: false`) and auto-close when the session ends unless opened with `keepOpen: true` or `TABSMITH_KEEP_TABS=1`.
 - The extension is `Tabsmith Browser Bridge`. Do not reintroduce old product names.
-- Versions are semver, `X.Y.Z` or `X.Y.Z-rc.N`, held in `package.json`. Cut releases with `bun run release <version>` and publish them from a local machine with `bun run publish v<version>`; there is no hosted CI. Never hand-edit the version or tag directly. See `docs/development.md`.
+- Versions follow SemVer (`X.Y.Z`), held in `package.json` and mirrored into `extension/manifest.json` (`version` core + `version_name`). Prepare releases with `bun run release:prepare <version>`, update `CHANGELOG.md` with `git-cliff --tag v<version> -o CHANGELOG.md`, and push tag `v<version>` to trigger `.github/workflows/release.yml` (or publish locally with `bun run publish v<version>`). Never hand-edit versions or tags directly. See `RELEASING.md`.
 
 ## Known debt
 

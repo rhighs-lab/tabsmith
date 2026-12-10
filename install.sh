@@ -1,99 +1,118 @@
 #!/bin/sh
 set -eu
 
-repo="${TABSMITH_REPO:-rhighs-lab/tabsmith}"
-api_base="${TABSMITH_API:-https://api.github.com}"
-dir="${TABSMITH_INSTALL_DIR:-$HOME/.local/bin}"
-data="${TABSMITH_DATA_DIR:-$HOME/.local/share/tabsmith}"
-version="${TABSMITH_VERSION:-latest}"
+REPO_URL="https://github.com/rhighs-lab/tabsmith"
+VERSION="${TABSMITH_VERSION:-latest}"
+INSTALL_DIR="${TABSMITH_INSTALL_DIR:-${HOME}/.local/bin}"
+DATA_DIR="${TABSMITH_DATA_DIR:-${HOME}/.local/share/tabsmith}"
+RELEASE_BASE_URL="${TABSMITH_RELEASE_BASE_URL:-}"
 
-die() {
-  printf 'tabsmith install: %s\n' "$*" >&2
-  exit 1
-}
-
-case "$(uname -s)" in
-  Darwin) os=apple-darwin ;;
-  Linux) os=unknown-linux-gnu ;;
-  *) die "unsupported OS: $(uname -s)" ;;
-esac
-case "$(uname -m)" in
-  arm64 | aarch64) arch=aarch64 ;;
-  x86_64 | amd64) arch=x86_64 ;;
-  *) die "unsupported architecture: $(uname -m)" ;;
-esac
-target="$arch-$os"
-
-token="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
-if [ -z "$token" ] && command -v gh >/dev/null 2>&1; then
-  token="$(gh auth token 2>/dev/null || true)"
-fi
-
-fetch() {
-  if [ -n "$token" ]; then
-    curl -fsSL -H "Authorization: Bearer $token" -H "Accept: $2" -o "$3" "$1"
-  else
-    curl -fsSL -H "Accept: $2" -o "$3" "$1"
-  fi
-}
-
-tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
-
-if [ "$version" = latest ]; then
-  release="$api_base/repos/$repo/releases/latest"
+if [ -n "${RELEASE_BASE_URL}" ]; then
+  BASE_URL="${RELEASE_BASE_URL%/}"
+elif [ "${VERSION}" = "latest" ]; then
+  BASE_URL="${REPO_URL}/releases/latest/download"
 else
-  release="$api_base/repos/$repo/releases/tags/$version"
+  BASE_URL="${REPO_URL}/releases/download/${VERSION}"
 fi
-fetch "$release" application/vnd.github+json "$tmp/release.json" ||
-  die "cannot read release $version of $repo; while the repository is private, set GH_TOKEN or run gh auth login"
 
-tag="$(tr ',' '\n' <"$tmp/release.json" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)"
-[ -n "$tag" ] || die "release $version has no tag"
-file="tabsmith-$tag-$target.tar.gz"
+os_name="$(uname -s)"
+arch_name="$(uname -m)"
+case "${os_name}/${arch_name}" in
+  Darwin/arm64|Darwin/aarch64)
+    target="darwin-arm64"
+    ;;
+  Darwin/x86_64)
+    if [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || true)" = "1" ]; then
+      target="darwin-arm64"
+    else
+      target="darwin-x64"
+    fi
+    ;;
+  Linux/x86_64|Linux/amd64)
+    target="linux-x86_64"
+    ;;
+  Linux/aarch64|Linux/arm64)
+    target="linux-aarch64"
+    ;;
+  *)
+    echo "Tabsmith's installer supports darwin-arm64, darwin-x64, linux-x86_64 and linux-aarch64. Detected: ${os_name} ${arch_name}." >&2
+    echo "Build from a checkout instead: ${REPO_URL}#install" >&2
+    exit 1
+    ;;
+esac
 
-asset_url() {
-  tr ',' '\n' <"$tmp/release.json" | awk -v want="$1" '
-    /"url": *"[^"]*\/releases\/assets\// { u = $0; sub(/.*"url": *"/, "", u); sub(/".*/, "", u) }
-    /"name": *"/ { n = $0; sub(/.*"name": *"/, "", n); sub(/".*/, "", n); if (n == want && u != "") { print u; exit } }'
-}
-
-url="$(asset_url "$file")"
-[ -n "$url" ] || die "release $tag has no build for $target"
-sums_url="$(asset_url SHA256SUMS)"
-[ -n "$sums_url" ] || die "release $tag has no SHA256SUMS"
-
-printf 'Downloading tabsmith %s for %s\n' "$tag" "$target"
-fetch "$url" application/octet-stream "$tmp/$file" || die "download failed: $file"
-fetch "$sums_url" application/octet-stream "$tmp/SHA256SUMS" || die "download failed: SHA256SUMS"
-
-want="$(awk -v f="$file" '$2 == f { print $1 }' "$tmp/SHA256SUMS")"
-[ -n "$want" ] || die "SHA256SUMS has no entry for $file"
 if command -v sha256sum >/dev/null 2>&1; then
-  got="$(sha256sum "$tmp/$file" | awk '{ print $1 }')"
+  sha256_of() { sha256sum "$1" | cut -d ' ' -f 1; }
+elif command -v shasum >/dev/null 2>&1; then
+  sha256_of() { shasum -a 256 "$1" | cut -d ' ' -f 1; }
 else
-  got="$(shasum -a 256 "$tmp/$file" | awk '{ print $1 }')"
+  echo "sha256sum or shasum is required to verify the download." >&2
+  exit 1
 fi
-[ "$got" = "$want" ] || die "checksum mismatch for $file"
 
-tar -xzf "$tmp/$file" -C "$tmp"
-mkdir -p "$dir" "$data"
-cp "$tmp/tabsmith-$tag-$target/tabsmith" "$dir/tabsmith"
-chmod 755 "$dir/tabsmith"
-rm -rf "$data/extension"
-cp -R "$tmp/tabsmith-$tag-$target/extension" "$data/extension"
-printf 'Installed tabsmith %s to %s/tabsmith\n' "$tag" "$dir"
-printf 'Installed the extension to %s/extension\n' "$data"
+if ! command -v curl >/dev/null 2>&1; then
+  echo "curl was not found on PATH." >&2
+  exit 1
+fi
 
-case ":$PATH:" in
-  *":$dir:"*) ;;
-  *) printf "\n%s is not on your PATH. Add it:\n  export PATH=\"%s:\$PATH\"\n" "$dir" "$dir" ;;
+if ! command -v tar >/dev/null 2>&1; then
+  echo "tar was not found on PATH." >&2
+  exit 1
+fi
+
+install_bin() {
+  src="$1"
+  name="$2"
+  stage="${INSTALL_DIR}/.${name}.tmp.$$"
+  rm -f "${stage}"
+  if cp "${src}" "${stage}" && chmod 0755 "${stage}" && mv -f "${stage}" "${INSTALL_DIR}/${name}"; then
+    return 0
+  fi
+  rm -f "${stage}"
+  return 1
+}
+
+archive="tabsmith-${target}.tar.gz"
+tmp="$(mktemp -d)"
+trap 'rm -rf "${tmp}"' EXIT
+
+curl -fsSL "${BASE_URL}/${archive}" -o "${tmp}/${archive}"
+curl -fsSL "${BASE_URL}/checksums.txt" -o "${tmp}/checksums.txt"
+
+expected="$(awk -v f="${archive}" '$2 == f || $2 == "*" f { print $1; exit }' "${tmp}/checksums.txt")"
+if [ -z "${expected}" ]; then
+  echo "checksums.txt has no entry for ${archive}; refusing to install." >&2
+  exit 1
+fi
+
+actual="$(sha256_of "${tmp}/${archive}")"
+if [ "${actual}" != "${expected}" ]; then
+  echo "checksum mismatch for ${archive}: expected ${expected}, got ${actual}; refusing to install." >&2
+  exit 1
+fi
+
+tar -xzf "${tmp}/${archive}" -C "${tmp}"
+mkdir -p "${INSTALL_DIR}" "${DATA_DIR}"
+install_bin "${tmp}/tabsmith" "tabsmith"
+rm -rf "${DATA_DIR}/extension"
+cp -R "${tmp}/extension" "${DATA_DIR}/extension"
+
+echo "installed ${INSTALL_DIR}/tabsmith"
+echo "installed ${DATA_DIR}/extension"
+
+case ":${PATH}:" in
+  *":${INSTALL_DIR}:"*)
+    ;;
+  *)
+    echo "add ${INSTALL_DIR} to PATH to run tabsmith from a shell:" >&2
+    echo "  export PATH=\"${INSTALL_DIR}:\$PATH\"" >&2
+    ;;
 esac
 
 cat <<EOF
 
 Next:
-  tabsmith service install    # macOS: keep the MCP server running under launchd
-  Load the extension: chrome://extensions > Developer mode > Load unpacked > $data/extension
-  Pair: extension popup > Connect to Tabsmith > Allow Tabsmith
+  tabsmith service install
+  Load unpacked extension in chrome://extensions from: ${DATA_DIR}/extension
+  Open the Tabsmith Browser Bridge popup and click Connect to Tabsmith
 EOF

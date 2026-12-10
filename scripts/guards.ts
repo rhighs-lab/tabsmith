@@ -337,7 +337,8 @@ export function checkBrand(files: Files): GuardResult {
   return result(errors)
 }
 
-export const SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?$/
+export const SEMVER =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/
 
 const parseJson = (text: string | undefined): Record<string, unknown> | null => {
   try {
@@ -357,7 +358,7 @@ export function checkVersion(files: Files): GuardResult {
   const version = String(pkg.version)
   const match = SEMVER.exec(version)
   if (!match) {
-    return result([`package.json version ${version} must be X.Y.Z or X.Y.Z-rc.N`])
+    return result([`package.json version ${version} must be valid SemVer (X.Y.Z)`])
   }
   const errors: string[] = []
   const core = `${match[1]}.${match[2]}.${match[3]}`

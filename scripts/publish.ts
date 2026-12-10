@@ -2,15 +2,15 @@ import { createHash } from "node:crypto"
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
-import { SEMVER } from "./guards.ts"
+import { checkTag, isSemver, manifestVersions, packageVersion } from "./release-prepare.ts"
 
 const root = path.resolve(import.meta.dir, "..")
 
 const TARGETS = [
-  ["aarch64-apple-darwin", "bun-darwin-arm64"],
-  ["x86_64-apple-darwin", "bun-darwin-x64"],
-  ["aarch64-unknown-linux-gnu", "bun-linux-arm64"],
-  ["x86_64-unknown-linux-gnu", "bun-linux-x64"],
+  ["darwin-arm64", "bun-darwin-arm64"],
+  ["darwin-x64", "bun-darwin-x64"],
+  ["linux-x86_64", "bun-linux-x64"],
+  ["linux-aarch64", "bun-linux-arm64"],
 ] as const
 
 const run = (cmd: string[], cwd: string): string => {
@@ -39,42 +39,69 @@ const notesFor = (changelog: string, version: string): string => {
   return body.slice(body.indexOf("\n") + 1, end < 0 ? undefined : end).trim()
 }
 
-const build = async (src: string, out: string, tag: string): Promise<string[]> => {
-  const assets: string[] = []
+const sha256File = async (file: string): Promise<string> =>
+  createHash("sha256")
+    .update(await readFile(file))
+    .digest("hex")
+
+const build = async (
+  src: string,
+  out: string,
+  tag: string,
+): Promise<{
+  readonly files: string[]
+  readonly targetFiles: Record<string, string>
+}> => {
+  const files: string[] = []
+  const targetFiles: Record<string, string> = {}
   for (const [target, bunTarget] of TARGETS) {
-    const name = `tabsmith-${tag}-${target}`
-    const dir = path.join(out, name)
-    await mkdir(dir, { recursive: true })
-    const bin = path.join(dir, "tabsmith")
+    const stage = path.join(out, `stage-${target}`)
+    await mkdir(stage, { recursive: true })
+    const bin = path.join(stage, "tabsmith")
     loud(
       ["bun", "build", "--compile", `--target=${bunTarget}`, "src/cli.ts", "--outfile", bin],
       src,
     )
-    if (target.endsWith("apple-darwin")) {
+    if (target.startsWith("darwin-")) {
       run(["codesign", "--force", "--sign", "-", bin], src)
     }
-    for (const f of ["extension", "README.md", "LICENSE"]) {
-      await cp(path.join(src, f), path.join(dir, f), { recursive: true })
+    for (const item of ["extension", "README.md", "LICENSE"]) {
+      await cp(path.join(src, item), path.join(stage, item), { recursive: true })
     }
-    run(["tar", "-czf", `${name}.tar.gz`, name], out)
-    assets.push(`${name}.tar.gz`)
+    const archive = `tabsmith-${target}.tar.gz`
+    run(
+      [
+        "tar",
+        "-czf",
+        path.join(out, archive),
+        "-C",
+        stage,
+        "tabsmith",
+        "extension",
+        "README.md",
+        "LICENSE",
+      ],
+      out,
+    )
+    files.push(archive)
+    targetFiles[target] = archive
   }
   loud(["bun", "run", "pack:extension"], src)
-  const zip = (await readdir(path.join(src, "dist"))).find((f) => f.endsWith(".zip"))
+  const zip = (await readdir(path.join(src, "dist"))).find((file) => file.endsWith(".zip"))
   if (!zip) {
     throw new Error("pack:extension wrote no zip")
   }
   const store = `tabsmith-browser-bridge-${tag}.zip`
   await cp(path.join(src, "dist", zip), path.join(out, store))
-  assets.push(store)
-  return assets
+  files.push(store)
+  return { files, targetFiles }
 }
 
 const main = async () => {
   const tag = process.argv[2] ?? ""
   const version = tag.replace(/^v/, "")
-  if (!tag.startsWith("v") || !SEMVER.test(version)) {
-    throw new Error("usage: bun run publish vX.Y.Z[-rc.N]")
+  if (!tag.startsWith("v") || !isSemver(version)) {
+    throw new Error("usage: bun run publish vX.Y.Z")
   }
   run(["git", "rev-parse", "--verify", `refs/tags/${tag}`], root)
   if (
@@ -90,25 +117,36 @@ const main = async () => {
   const out = path.join(tmp, "out")
   run(["git", "worktree", "add", "--detach", src, tag], root)
   try {
-    const pkg: { version?: string } = JSON.parse(
-      await readFile(path.join(src, "package.json"), "utf8"),
+    const pkgVer = packageVersion(await readFile(path.join(src, "package.json"), "utf8"))
+    const manifest = manifestVersions(
+      await readFile(path.join(src, "extension/manifest.json"), "utf8"),
     )
-    if (pkg.version !== version) {
-      throw new Error(`${tag} has package.json version ${pkg.version}`)
+    const errors = checkTag(tag, pkgVer, manifest)
+    if (errors.length > 0) {
+      throw new Error(errors.join("; "))
     }
     loud(["bun", "install", "--frozen-lockfile"], src)
     loud(["bun", "run", "check"], src)
     await mkdir(out)
-    const assets = await build(src, out, tag)
-    const sums = await Promise.all(
-      assets.map(
-        async (f) =>
-          `${createHash("sha256")
-            .update(await readFile(path.join(out, f)))
-            .digest("hex")}  ${f}`,
-      ),
-    )
-    await writeFile(path.join(out, "SHA256SUMS"), `${sums.join("\n")}\n`)
+    const { files, targetFiles } = await build(src, out, tag)
+    const checksumLines: string[] = []
+    const assets: Record<string, { readonly file: string; readonly sha256: string }> = {}
+    for (const file of files) {
+      const digest = await sha256File(path.join(out, file))
+      checksumLines.push(`${digest}  ${file}`)
+      const targetEntry = Object.entries(targetFiles).find(([, name]) => name === file)
+      if (targetEntry) {
+        assets[targetEntry[0]] = { file, sha256: digest }
+      }
+    }
+    await writeFile(path.join(out, "checksums.txt"), `${checksumLines.join("\n")}\n`)
+    const manifestJson = {
+      version,
+      tag,
+      pub_date: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
+      assets,
+    }
+    await writeFile(path.join(out, "latest.json"), `${JSON.stringify(manifestJson, null, 2)}\n`)
     const notes = path.join(tmp, "notes.md")
     await writeFile(
       notes,
@@ -127,9 +165,10 @@ const main = async () => {
         tag,
         "--notes-file",
         notes,
-        ...(version.includes("-rc.") ? ["--prerelease"] : []),
-        ...assets.map((f) => path.join(out, f)),
-        path.join(out, "SHA256SUMS"),
+        ...(version.includes("-") ? ["--prerelease"] : []),
+        ...files.map((file) => path.join(out, file)),
+        path.join(out, "checksums.txt"),
+        path.join(out, "latest.json"),
       ],
       root,
     )
