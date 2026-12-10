@@ -1,7 +1,16 @@
 import { VERSION } from "./config.ts"
 import type { ObserveMode, WaitForInput } from "./tools.ts"
 
-const BOOLEAN_FLAGS = new Set(["json", "click", "replace", "help", "stdio", "no-cursor", "reveal"])
+const BOOLEAN_FLAGS = new Set([
+  "json",
+  "click",
+  "replace",
+  "help",
+  "stdio",
+  "no-cursor",
+  "reveal",
+  "annotate",
+])
 
 export type ParsedArgs = {
   readonly flags: Readonly<Record<string, string | true>>
@@ -85,8 +94,8 @@ Usage:
   tabsmith tabs            List open tabs
   tabsmith open <url>      Open a URL in a new tab
   tabsmith group [--tab n] Move a tab into the Tabsmith group
-  tabsmith snapshot [--tab n] [--reveal]
-                           List interactive elements with refs
+  tabsmith snapshot [--tab n] [--scope css] [--filter text] [--limit n] [--reveal]
+                           List interactive elements with refs, state, and positions
   tabsmith pointer (--ref e1 | --selector css | --x n --y n)
                    [--click] [--click-count 2|3] [--text s] [--replace]
                    [--no-cursor] [--observe mode] [--tab n]
@@ -101,7 +110,7 @@ Usage:
                            Copy a raw element value/text to a 0600 file or stdout
   tabsmith navigate <url> [--tab n] [--observe mode]
                            Load a URL in an existing tab
-  tabsmith screenshot [--tab n] [--out file]
+  tabsmith screenshot [--tab n] [--annotate] [--out file]
                            Capture the tab as a PNG (default: ./tabsmith-<tab>-<time>.png)
   tabsmith service [install|start|stop|restart|uninstall] [--json]
                            Keep the HTTP server running under launchd (macOS)

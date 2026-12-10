@@ -242,6 +242,61 @@ const fixtureServer = Bun.serve({
         { headers: { "content-type": "text/html; charset=utf-8" } },
       )
     }
+    if (pathname === "/rich-frame") {
+      return new Response(
+        `<!doctype html><html><body>
+          <button id="frame-btn">Inside Iframe</button>
+          <div id="frame-out">idle</div>
+          <script>
+            document.getElementById("frame-btn").addEventListener("click", () => {
+              document.getElementById("frame-out").textContent = "iframe-clicked"
+              window.parent.postMessage("iframe-clicked", "*")
+            })
+          </script>
+        </body></html>`,
+        { headers: { "content-type": "text/html; charset=utf-8" } },
+      )
+    }
+    if (pathname === "/rich-snapshot") {
+      return new Response(
+        `<!doctype html><html><head><meta charset="utf-8"><title>Rich Snapshot</title></head><body>
+          <div id="picker-box" role="listbox">
+            <div role="option" aria-selected="true" style="padding:4px">app_mention</div>
+            <div role="option" aria-selected="false" style="padding:4px">reaction_added</div>
+          </div>
+          <div id="radio-box" role="radiogroup">
+            <div role="radio" aria-checked="true" style="padding:4px">Internal</div>
+            <div role="radio" aria-checked="false" style="padding:4px">External</div>
+          </div>
+          <div id="toggle" role="switch" aria-checked="false" style="padding:4px;cursor:pointer">Dark Mode</div>
+          <button id="unlabelled" data-testid="row-actions" style="width:24px;height:24px"></button>
+          <div id="shadow-host"></div>
+          <div id="status-log">start</div>
+          <iframe id="child-frame" src="/rich-frame" style="width:240px;height:80px;border:1px solid #999"></iframe>
+          <script>
+            const logEl = document.getElementById("status-log")
+            const toggle = document.getElementById("toggle")
+            toggle.addEventListener("click", () => {
+              const next = toggle.getAttribute("aria-checked") !== "true"
+              toggle.setAttribute("aria-checked", String(next))
+              logEl.textContent += "|toggle:" + next
+            })
+            const host = document.getElementById("shadow-host")
+            const sr = host.attachShadow({ mode: "open" })
+            const sbtn = document.createElement("button")
+            sbtn.textContent = "Shadow Click"
+            sbtn.addEventListener("click", () => {
+              logEl.textContent += "|shadow-clicked"
+            })
+            sr.appendChild(sbtn)
+            window.addEventListener("message", (e) => {
+              logEl.textContent += "|" + e.data
+            })
+          </script>
+        </body></html>`,
+        { headers: { "content-type": "text/html; charset=utf-8" } },
+      )
+    }
     return new Response("not found", { status: 404 })
   },
 })
@@ -580,6 +635,48 @@ try {
     }
   }
   log("replace-text, Enter submit, ArrowDown+Enter typeahead, double-click, and PNG upload ok")
+
+  await bridge.request("page.navigate", { tabId: tab.id, url: `${fixtureUrl}/rich-snapshot` })
+  const richSnap = await bridge.request("page.snapshot", { tabId: tab.id })
+  const findEl = (pred) => richSnap.elements.find(pred)
+  const optEl = findEl((e) => e.role === "option" && e.text === "app_mention" && e.selected === true)
+  const radioEl = findEl((e) => e.role === "radio" && e.text === "Internal" && e.checked === true)
+  const switchEl = findEl((e) => e.role === "switch" && e.text === "Dark Mode" && e.checked === false)
+  const fallbackEl = findEl((e) => e.text === "row-actions")
+  const shadowEl = findEl((e) => e.text === "Shadow Click")
+  const frameEl = findEl((e) => e.text === "Inside Iframe")
+  if (!optEl || !radioEl || !switchEl || !fallbackEl || !shadowEl || !frameEl) {
+    throw new Error(`rich snapshot missing expected controls: ${JSON.stringify(richSnap.elements)}`)
+  }
+  if (!optEl.rect || typeof optEl.rect.x !== "number") {
+    throw new Error(`missing bounding box on snapshot entry: ${JSON.stringify(optEl)}`)
+  }
+  await bridge.request("page.pointer", { tabId: tab.id, ref: switchEl.ref, click: true, cursor: false })
+  await bridge.request("page.pointer", { tabId: tab.id, ref: shadowEl.ref, click: true, cursor: false })
+  await bridge.request("page.pointer", { tabId: tab.id, ref: frameEl.ref, click: true, cursor: false })
+  const richText = await bridge.request("page.text", { tabId: tab.id })
+  for (const marker of ["toggle:true", "shadow-clicked", "iframe-clicked"]) {
+    if (!String(richText.text).includes(marker)) {
+      throw new Error(`rich snapshot click missing "${marker}" in: ${richText.text}`)
+    }
+  }
+  const scopedSnap = await bridge.request("page.snapshot", {
+    tabId: tab.id,
+    scope: "#radio-box",
+    filter: "external",
+  })
+  if (scopedSnap.elements.length !== 1 || scopedSnap.elements[0]?.text !== "External") {
+    throw new Error(`scope/filter mismatch: ${JSON.stringify(scopedSnap)}`)
+  }
+  const limitedSnap = await bridge.request("page.snapshot", { tabId: tab.id, limit: 2 })
+  if (limitedSnap.truncated !== true || limitedSnap.total <= 2) {
+    throw new Error(`expected truncation metadata: ${JSON.stringify(limitedSnap)}`)
+  }
+  const annotatedShot = await bridge.request("page.screenshot", { tabId: tab.id, annotate: true })
+  if (!annotatedShot.data || annotatedShot.annotated !== true) {
+    throw new Error("annotated screenshot did not return annotated PNG")
+  }
+  log("rich snapshot (roles, state, shadow DOM, iframe, scope/filter, truncation, annotated shot) ok")
 
   console.log("\nE2E OK")
 } finally {

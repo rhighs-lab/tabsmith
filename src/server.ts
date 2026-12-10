@@ -141,13 +141,25 @@ export const createMcpServer = (state: browser.ToolState): McpServer => {
     {
       title: "Snapshot page",
       description:
-        "List interactive elements on the page with stable refs (e1, e2, ...). Use a ref with browser_pointer instead of guessing selectors.",
+        "List interactive elements (including ARIA controls, open shadow roots, and same-origin iframes) with stable refs (e1, e2, ...), state, and bounding boxes.",
       inputSchema: {
         tabId: z
           .number()
           .int()
           .optional()
           .describe("Tab id. Defaults to the last agent tab, then the active tab."),
+        scope: z.string().optional().describe("CSS selector limiting the snapshot subtree."),
+        filter: z
+          .string()
+          .optional()
+          .describe("Case-insensitive text filter across labels, roles, tags, and values."),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(500)
+          .optional()
+          .describe("Maximum elements to return (default 200)."),
         waitFor: waitForSchema,
         reveal: z
           .boolean()
@@ -156,8 +168,8 @@ export const createMcpServer = (state: browser.ToolState): McpServer => {
       },
       annotations: { readOnlyHint: true },
     },
-    async ({ tabId, waitFor, reveal }) =>
-      asResult(await browser.snapshot(state, tabId, { waitFor, reveal })),
+    async ({ tabId, scope, filter, limit, waitFor, reveal }) =>
+      asResult(await browser.snapshot(state, tabId, { scope, filter, limit, waitFor, reveal })),
   )
 
   server.registerTool(
@@ -345,11 +357,16 @@ export const createMcpServer = (state: browser.ToolState): McpServer => {
           .int()
           .optional()
           .describe("Tab id. Defaults to the last agent tab, then the active tab."),
+        annotate: z
+          .boolean()
+          .optional()
+          .describe("Draw snapshot ref badges (e1, e2, ...) next to visible elements."),
         waitFor: waitForSchema,
       },
       annotations: { readOnlyHint: true },
     },
-    async ({ tabId, waitFor }) => asResult(await browser.screenshot(state, tabId, { waitFor })),
+    async ({ tabId, annotate, waitFor }) =>
+      asResult(await browser.screenshot(state, tabId, { annotate, waitFor })),
   )
 
   return server

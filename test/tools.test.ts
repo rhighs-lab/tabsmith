@@ -153,4 +153,44 @@ describe("tools waitFor and cursor defaults", () => {
       mimeType: "image/png",
     })
   })
+
+  test("snapshot formats role, state, bounding box, and truncation notice", async () => {
+    const { channel, calls } = makeChannel(() => ({
+      title: "Console",
+      url: "https://console.example",
+      truncated: true,
+      total: 240,
+      elements: [
+        {
+          ref: "e1",
+          tag: "div",
+          role: "switch",
+          text: "Enable webhooks",
+          checked: true,
+          rect: { x: 12, y: 34, width: 44, height: 24 },
+        },
+        {
+          ref: "e2",
+          tag: "div",
+          role: "option",
+          text: "app_mention",
+          selected: true,
+          rect: { x: 12, y: 64, width: 120, height: 28 },
+        },
+      ],
+    }))
+    const result = await browser.snapshot({ channel }, 2, {
+      scope: "#panel",
+      filter: "app",
+      limit: 2,
+    })
+    expect(calls[0]?.params).toMatchObject({ tabId: 2, scope: "#panel", filter: "app", limit: 2 })
+    const textPart = result.content[0]
+    expect(textPart?.type).toBe("text")
+    if (textPart?.type === "text") {
+      expect(textPart.text).toContain("2 of 240 element(s) (truncated")
+      expect(textPart.text).toContain('role=switch "Enable webhooks" [checked] @12,34 44x24')
+      expect(textPart.text).toContain('role=option "app_mention" [selected]')
+    }
+  })
 })

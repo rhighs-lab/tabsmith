@@ -166,12 +166,21 @@ export const snapshot = async (
   options: {
     readonly waitFor?: WaitForInput | undefined
     readonly reveal?: boolean | undefined
+    readonly scope?: string | undefined
+    readonly filter?: string | undefined
+    readonly limit?: number | undefined
   } = {},
 ): Promise<ToolResult> => {
   try {
     const raw = await state.channel.request<SnapshotPayload>(
       "page.snapshot",
-      { tabId, ...(options.waitFor === undefined ? {} : { waitFor: options.waitFor }) },
+      {
+        tabId,
+        ...(options.waitFor === undefined ? {} : { waitFor: options.waitFor }),
+        ...(options.scope === undefined ? {} : { scope: options.scope }),
+        ...(options.filter === undefined ? {} : { filter: options.filter }),
+        ...(options.limit === undefined ? {} : { limit: options.limit }),
+      },
       requestTimeoutFor(options.waitFor),
     )
     const result = options.reveal === true ? raw : redactSnapshot(raw)
@@ -470,24 +479,33 @@ export const copy = async (
 export const screenshot = async (
   state: ToolState,
   tabId: number | undefined,
-  options: { readonly waitFor?: WaitForInput | undefined } = {},
+  options: {
+    readonly waitFor?: WaitForInput | undefined
+    readonly annotate?: boolean | undefined
+  } = {},
 ): Promise<ToolResult> => {
   try {
-    const result = await state.channel.request<{ tabId?: number; data?: string }>(
+    const result = await state.channel.request<{
+      tabId?: number
+      data?: string
+      annotated?: boolean
+    }>(
       "page.screenshot",
       {
         tabId,
         ...(options.waitFor === undefined ? {} : { waitFor: options.waitFor }),
+        ...(options.annotate === undefined ? {} : { annotate: options.annotate }),
       },
       requestTimeoutFor(options.waitFor),
     )
     if (!result.data) return ok("Screenshot returned no data.", { tabId: result.tabId })
+    const note = result.annotated ? " (annotated with snapshot refs)" : ""
     return {
       content: [
-        { type: "text", text: `Screenshot of tab [${result.tabId ?? "?"}].` },
+        { type: "text", text: `Screenshot of tab [${result.tabId ?? "?"}]${note}.` },
         { type: "image", data: result.data, mimeType: "image/png" },
       ],
-      metadata: { tabId: result.tabId },
+      metadata: { tabId: result.tabId, ...(result.annotated ? { annotated: true } : {}) },
     }
   } catch (error) {
     return fail(`Cannot take a screenshot: ${describe(error)}`, error)

@@ -211,7 +211,7 @@ async function snapshot(params) {
   await ensureAttached(tabId)
   if (params?.settle !== false) await settlePage(tabId, { maxWaitMs: 1500 })
   if (params?.waitFor) await waitForCondition(tabId, params.waitFor)
-  return captureSnapshot(tabId)
+  return captureSnapshot(tabId, params ?? {})
 }
 
 async function handleRequest(method, params) {
@@ -305,7 +305,7 @@ async function handleRequest(method, params) {
       await ensureAttached(tab.id)
       if (params?.settle !== false) await settlePage(tab.id, { maxWaitMs: 1500 })
       if (params?.waitFor) await waitForCondition(tab.id, params.waitFor)
-      return captureScreenshot(tab.id)
+      return captureScreenshot(tab.id, { annotate: params?.annotate === true })
     }
     case "extension.reload":
       setTimeout(() => chrome.runtime.reload(), 50)

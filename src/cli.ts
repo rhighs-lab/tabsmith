@@ -166,7 +166,10 @@ const withObservedTool = async (
 
 const screenshot = async (flags: ParsedArgs["flags"], tabId: number | undefined) =>
   withObservedTool(false, flags, tabId, (state) =>
-    browser.screenshot(state, tabId, { waitFor: waitForFlags(flags) }),
+    browser.screenshot(state, tabId, {
+      annotate: flags.annotate === true,
+      waitFor: waitForFlags(flags),
+    }),
   )
 
 const copyCommand = async (
@@ -279,7 +282,13 @@ const main = async () => {
       return
     case "snapshot":
       process.exitCode = await withTool(json, (state) =>
-        browser.snapshot(state, tabId, { waitFor: waitForFlags(flags), reveal }),
+        browser.snapshot(state, tabId, {
+          scope: stringFlag(flags, "scope"),
+          filter: stringFlag(flags, "filter"),
+          limit: numberFlag(flags, "limit"),
+          waitFor: waitForFlags(flags),
+          reveal,
+        }),
       )
       return
     case "text":
