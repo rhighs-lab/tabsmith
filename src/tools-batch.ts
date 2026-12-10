@@ -160,7 +160,11 @@ export const batch = async (
   try {
     const raw = await state.channel.request<BatchResponse>(
       "page.batch",
-      { ...input, timeoutMs },
+      {
+        ...input,
+        ...(state.sessionId === undefined ? {} : { sessionId: state.sessionId }),
+        timeoutMs,
+      },
       timeoutMs + 10_000,
     )
     return formatBatchResult(raw, input.reveal === true)
@@ -203,7 +207,11 @@ export const fill = async (
   try {
     const raw = await state.channel.request<BatchResponse>(
       "page.fill",
-      { ...input, timeoutMs },
+      {
+        ...input,
+        ...(state.sessionId === undefined ? {} : { sessionId: state.sessionId }),
+        timeoutMs,
+      },
       timeoutMs + 10_000,
     )
     return formatBatchResult(raw, input.reveal === true)

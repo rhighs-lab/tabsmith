@@ -4,6 +4,7 @@ import type { ObserveMode, WaitForInput } from "./tools.ts"
 const BOOLEAN_FLAGS = new Set([
   "json",
   "click",
+  "clipboard",
   "replace",
   "help",
   "stdio",
@@ -55,6 +56,21 @@ export const stringFlag = (flags: ParsedArgs["flags"], name: string): string | u
   return raw === undefined || raw === true ? undefined : raw
 }
 
+export const numberListFlag = (flags: ParsedArgs["flags"], name: string): number[] | undefined => {
+  const raw = stringFlag(flags, name)
+  if (raw === undefined) return undefined
+  const values = raw
+    .split(",")
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0)
+    .map((part) => {
+      const n = Number(part)
+      if (!Number.isInteger(n)) throw new Error(`--${name} must be comma-separated integers`)
+      return n
+    })
+  return values.length > 0 ? values : undefined
+}
+
 export const waitForFlags = (flags: ParsedArgs["flags"]): WaitForInput | undefined => {
   const selector = stringFlag(flags, "wait-selector")
   const text = stringFlag(flags, "wait-text")
@@ -92,12 +108,12 @@ Usage:
   tabsmith pair            Print a pairing code and wait for Chrome
   tabsmith status          Show bridge and extension state
   tabsmith tabs            List open tabs
-  tabsmith open <url>      Open a URL in a new tab
+  tabsmith open <url...>   Open one or more URLs in new tabs
   tabsmith group [--tab n] Move a tab into the Tabsmith group
-  tabsmith snapshot [--tab n] [--scope css] [--filter text] [--limit n] [--reveal]
+  tabsmith snapshot [--tab n | --tabs n,m] [--scope css] [--filter text] [--limit n] [--reveal]
                            List interactive elements with refs, state, and positions
   tabsmith pointer (--ref e1 | --selector css | --x n --y n)
-                   [--click] [--click-count 2|3] [--text s] [--replace]
+                   [--click] [--click-count 2|3] [--clipboard] [--text s] [--replace]
                    [--no-cursor] [--observe mode] [--tab n]
                            Move, click, or type on the page
   tabsmith key <key> [--repeat n] [--ref e1 | --selector css] [--observe mode] [--tab n]
@@ -108,14 +124,14 @@ Usage:
                            Run an ordered list of steps in one round trip
   tabsmith fill (--fields json | target=value...) [--submit [target]] [--observe mode] [--tab n]
                            Fill multiple form fields and optionally submit
-  tabsmith text [--tab n] [--reveal]
+  tabsmith text [--tab n | --tabs n,m] [--reveal]
                            Read the visible page text
   tabsmith copy (--ref e1 | --selector css) [--out file|-] [--tab n]
                            Copy a raw element value/text to a 0600 file or stdout
   tabsmith navigate <url> [--tab n] [--observe mode]
                            Load a URL in an existing tab
-  tabsmith screenshot [--tab n] [--annotate] [--out file]
-                           Capture the tab as a PNG (default: ./tabsmith-<tab>-<time>.png)
+  tabsmith screenshot [--tab n | --tabs n,m] [--annotate] [--out file]
+                           Capture the tab(s) as PNG (default: ./tabsmith-<tab>-<time>.png)
   tabsmith service [install|start|stop|restart|uninstall] [--json]
                            Keep the HTTP server running under launchd (macOS)
   tabsmith extension reload

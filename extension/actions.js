@@ -1,4 +1,12 @@
-import { cdp, delay, ensureAttached, evaluate, injectedScript, runInPage } from "./cdp.js"
+import {
+  cdp,
+  delay,
+  ensureAttached,
+  evaluate,
+  injectedScript,
+  runInPage,
+  withClipboardLock,
+} from "./cdp.js"
 import { dispatchKeyChord } from "./keys.js"
 import { observeTab } from "./observe.js"
 import { waitForCondition, waitForLoad } from "./settle.js"
@@ -247,7 +255,36 @@ async function readFieldValue(tabId, target) {
   }
 }
 
+async function runWithOptionalClipboard(tabId, useClipboard, action) {
+  if (!useClipboard) return action()
+  return withClipboardLock(async () => {
+    const currentTab = await chrome.tabs.get(tabId).catch(() => null)
+    const [previousActive] = await chrome.tabs.query({
+      active: true,
+      windowId: currentTab?.windowId,
+    })
+    const switched = Boolean(previousActive && previousActive.id !== tabId)
+    if (switched) {
+      await chrome.tabs.update(tabId, { active: true })
+      await delay(40)
+    }
+    try {
+      return await action()
+    } finally {
+      if (switched && previousActive?.id !== undefined) {
+        await chrome.tabs.update(previousActive.id, { active: true }).catch(() => false)
+      }
+    }
+  })
+}
+
 export async function pointerAction(tab, params) {
+  return runWithOptionalClipboard(tab.id, params?.clipboard === true, () =>
+    executePointerAction(tab, params),
+  )
+}
+
+async function executePointerAction(tab, params) {
   const tabId = tab.id
   await ensureAttached(tabId)
   const point = await resolvePoint(tabId, params)

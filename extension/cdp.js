@@ -1,9 +1,81 @@
 export const attached = new Set()
 
 const inflightByTab = new Map()
+const activeOpsByTab = new Map()
+const idleTimersByTab = new Map()
 const MAX_REQUEST_AGE_MS = 5_000
+let idleDetachMs = 60_000
+let clipboardTail = Promise.resolve()
 
 export const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+export function setIdleDetachMs(ms) {
+  if (typeof ms === "number" && Number.isFinite(ms) && ms >= 50) {
+    idleDetachMs = Math.round(ms)
+    for (const tabId of attached) scheduleIdleDetach(tabId)
+  }
+}
+
+export function getIdleDetachMs() {
+  return idleDetachMs
+}
+
+function clearIdleTimer(tabId) {
+  const timer = idleTimersByTab.get(tabId)
+  if (timer) {
+    clearTimeout(timer)
+    idleTimersByTab.delete(tabId)
+  }
+}
+
+export async function detachTab(tabId) {
+  clearIdleTimer(tabId)
+  if (!attached.has(tabId)) return
+  attached.delete(tabId)
+  inflightByTab.delete(tabId)
+  try {
+    await chrome.debugger.detach({ tabId })
+  } catch {
+    return
+  }
+}
+
+function scheduleIdleDetach(tabId) {
+  clearIdleTimer(tabId)
+  if (!attached.has(tabId)) return
+  if ((activeOpsByTab.get(tabId) ?? 0) > 0) return
+  const timer = setTimeout(() => {
+    idleTimersByTab.delete(tabId)
+    if ((activeOpsByTab.get(tabId) ?? 0) === 0) {
+      void detachTab(tabId)
+    }
+  }, idleDetachMs)
+  idleTimersByTab.set(tabId, timer)
+}
+
+export function beginTabWork(tabId) {
+  clearIdleTimer(tabId)
+  activeOpsByTab.set(tabId, (activeOpsByTab.get(tabId) ?? 0) + 1)
+}
+
+export function endTabWork(tabId) {
+  const next = Math.max(0, (activeOpsByTab.get(tabId) ?? 1) - 1)
+  if (next === 0) {
+    activeOpsByTab.delete(tabId)
+    scheduleIdleDetach(tabId)
+  } else {
+    activeOpsByTab.set(tabId, next)
+  }
+}
+
+export function withClipboardLock(fn) {
+  const run = clipboardTail.then(fn, fn)
+  clipboardTail = run.then(
+    () => undefined,
+    () => undefined,
+  )
+  return run
+}
 
 function tabInflight(tabId) {
   let map = inflightByTab.get(tabId)
@@ -33,6 +105,7 @@ export function cdp(tabId, method, params = {}) {
 }
 
 export async function ensureAttached(tabId) {
+  clearIdleTimer(tabId)
   if (attached.has(tabId)) return
   try {
     await chrome.debugger.attach({ tabId }, "1.3")
@@ -43,11 +116,9 @@ export async function ensureAttached(tabId) {
     }
   }
   attached.add(tabId)
-  try {
-    await cdp(tabId, "Network.enable", {})
-  } catch {
-    return
-  }
+  await cdp(tabId, "Network.enable", {}).catch(() => false)
+  await cdp(tabId, "Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => false)
+  if ((activeOpsByTab.get(tabId) ?? 0) === 0) scheduleIdleDetach(tabId)
 }
 
 export async function evaluate(tabId, expression, awaitPromise = false) {
@@ -100,12 +171,15 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
 
 chrome.debugger.onDetach.addListener((source) => {
   if (typeof source.tabId === "number") {
+    clearIdleTimer(source.tabId)
     attached.delete(source.tabId)
     inflightByTab.delete(source.tabId)
   }
 })
 
 chrome.tabs.onRemoved.addListener((tabId) => {
+  clearIdleTimer(tabId)
   attached.delete(tabId)
   inflightByTab.delete(tabId)
+  activeOpsByTab.delete(tabId)
 })

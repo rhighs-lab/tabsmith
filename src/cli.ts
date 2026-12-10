@@ -7,6 +7,7 @@ import { asPromiseChannel, createBrowserChannel, type PromiseBrowserChannel } fr
 import {
   cursorFlag,
   numberFlag,
+  numberListFlag,
   observeFlag,
   type ParsedArgs,
   parseArgs,
@@ -126,22 +127,35 @@ const withTool = async (
   }
 }
 
-const writeOptionalImage = async (
+const writeOptionalImages = async (
   result: ToolResult,
   flags: ParsedArgs["flags"],
   tabId: number | undefined,
-): Promise<string | undefined> => {
-  const image = result.content.find((part) => part.type === "image")
-  if (image === undefined) return undefined
+): Promise<string[]> => {
+  const images = result.content.filter((part) => part.type === "image")
+  if (images.length === 0) return []
   const out = stringFlag(flags, "out")
-  if (out === "-") {
-    process.stdout.write(Buffer.from(image.data, "base64"))
-    return "-"
+  if (out === "-" && images.length === 1 && images[0]) {
+    process.stdout.write(Buffer.from(images[0].data, "base64"))
+    return ["-"]
   }
   const stamp = new Date().toISOString().slice(0, 19).replaceAll(":", "-").replace("T", "-")
-  const target = path.resolve(out ?? `tabsmith-${tabId ?? "active"}-${stamp}.png`)
-  await Bun.write(target, Buffer.from(image.data, "base64"))
-  return target
+  const written: string[] = []
+  for (let i = 0; i < images.length; i += 1) {
+    const image = images[i]
+    if (!image) continue
+    const fallback =
+      images.length === 1
+        ? `tabsmith-${tabId ?? "active"}-${stamp}.png`
+        : `tabsmith-${i + 1}-${stamp}.png`
+    const target =
+      out !== undefined && images.length > 1
+        ? path.resolve(out.replace(/(\.png)?$/, `-${i + 1}.png`))
+        : path.resolve(out ?? fallback)
+    await Bun.write(target, Buffer.from(image.data, "base64"))
+    written.push(target)
+  }
+  return written
 }
 
 const withObservedTool = async (
@@ -156,18 +170,24 @@ const withObservedTool = async (
     if (json) return printResult(result, true)
     const error = errorOf(result)
     if (error !== undefined) return printResult(result, false)
-    const written = await writeOptionalImage(result, flags, tabId)
-    if (written === "-") return 0
-    console.log(written ? `${textOf(result)}\nwrote ${written}` : textOf(result))
+    const written = await writeOptionalImages(result, flags, tabId)
+    if (written.length === 1 && written[0] === "-") return 0
+    const suffix = written.map((file) => `wrote ${file}`).join("\n")
+    console.log(suffix ? `${textOf(result)}\n${suffix}` : textOf(result))
     return 0
   } finally {
     await bestEffort("releasing the browser bridge", () => channel.stop())
   }
 }
 
-const screenshot = async (flags: ParsedArgs["flags"], tabId: number | undefined) =>
+const screenshot = async (
+  flags: ParsedArgs["flags"],
+  tabId: number | undefined,
+  tabIds: number[] | undefined,
+) =>
   withObservedTool(false, flags, tabId, (state) =>
     browser.screenshot(state, tabId, {
+      tabIds,
       annotate: flags.annotate === true,
       waitFor: waitForFlags(flags),
     }),
@@ -282,6 +302,7 @@ const main = async () => {
   const json = flags.json === true
   const reveal = flags.reveal === true
   const tabId = numberFlag(flags, "tab")
+  const tabIds = numberListFlag(flags, "tabs")
 
   switch (command) {
     case "mcp":
@@ -304,12 +325,15 @@ const main = async () => {
       process.exitCode = await withTool(json, (state) => browser.tabs(state))
       return
     case "open": {
-      const url = positionals[0]
-      if (url === undefined) {
-        process.exitCode = fail("open needs a URL")
+      if (positionals.length === 0) {
+        process.exitCode = fail("open needs at least one URL")
         return
       }
-      process.exitCode = await withTool(json, (state) => browser.open(state, url))
+      process.exitCode = await withTool(json, (state) =>
+        positionals.length > 1
+          ? browser.open(state, undefined, { urls: positionals })
+          : browser.open(state, positionals[0]),
+      )
       return
     }
     case "group":
@@ -318,6 +342,7 @@ const main = async () => {
     case "snapshot":
       process.exitCode = await withTool(json, (state) =>
         browser.snapshot(state, tabId, {
+          tabIds,
           scope: stringFlag(flags, "scope"),
           filter: stringFlag(flags, "filter"),
           limit: numberFlag(flags, "limit"),
@@ -328,7 +353,7 @@ const main = async () => {
       return
     case "text":
       process.exitCode = await withTool(json, (state) =>
-        browser.text(state, tabId, { waitFor: waitForFlags(flags), reveal }),
+        browser.text(state, tabId, { tabIds, waitFor: waitForFlags(flags), reveal }),
       )
       return
     case "copy":
@@ -367,6 +392,7 @@ const main = async () => {
           y,
           click: flags.click === true,
           clickCount: numberFlag(flags, "click-count"),
+          clipboard: flags.clipboard === true,
           text: stringFlag(flags, "text"),
           replace: flags.replace === true,
           cursor: cursorFlag(flags),
@@ -460,7 +486,7 @@ const main = async () => {
       return
     }
     case "screenshot":
-      process.exitCode = await screenshot(flags, tabId)
+      process.exitCode = await screenshot(flags, tabId, tabIds)
       return
     case "service":
       process.exitCode = await runServiceCommand(positionals[0] ?? "status", json)

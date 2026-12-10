@@ -354,6 +354,32 @@ const fixtureServer = Bun.serve({
         { headers: { "content-type": "text/html; charset=utf-8" } },
       )
     }
+    if (pathname === "/parallel") {
+      const id = new URL(request.url).searchParams.get("id") ?? "X"
+      return new Response(
+        `<!doctype html><html><head><meta charset="utf-8"><title>Tab ${id}</title></head><body>
+          <div id="label">TAB:${id}</div>
+          <button id="act">Act ${id}</button>
+          <button id="copy-clip">Copy ${id}</button>
+          <div id="out">idle</div>
+          <script>
+            document.getElementById("act").addEventListener("click", () => {
+              document.getElementById("out").textContent =
+                "acted:${id}:focused=" + String(document.hasFocus())
+            })
+            document.getElementById("copy-clip").addEventListener("click", async () => {
+              try {
+                await navigator.clipboard.writeText("clip-${id}")
+                document.getElementById("out").textContent = "clip-ok:${id}"
+              } catch (err) {
+                document.getElementById("out").textContent = "clip-err:" + String(err)
+              }
+            })
+          </script>
+        </body></html>`,
+        { headers: { "content-type": "text/html; charset=utf-8" } },
+      )
+    }
     return new Response("not found", { status: 404 })
   },
 })
@@ -792,6 +818,67 @@ try {
     throw new Error(`expected failed batch with index 1 and snapshot: ${JSON.stringify(failBatch)}`)
   }
   log("browser_batch (5 events + failure snapshot) and browser_fill ok")
+
+  const [tabA, tabB] = await Promise.all([
+    bridge.request("tabs.open", { url: `${fixtureUrl}/parallel?id=A`, sessionId: "session-a" }),
+    bridge.request("tabs.open", { url: `${fixtureUrl}/parallel?id=B`, sessionId: "session-b" }),
+  ])
+  await Promise.all([
+    bridge.request("page.pointer", {
+      sessionId: "session-a",
+      selector: "#act",
+      click: true,
+      cursor: false,
+    }),
+    bridge.request("page.pointer", {
+      sessionId: "session-b",
+      selector: "#act",
+      click: true,
+      cursor: false,
+    }),
+  ])
+  const multiText = await bridge.request("page.text", { tabIds: [tabA.id, tabB.id] })
+  const textA = multiText.results?.find((entry) => entry.tabId === tabA.id)?.text ?? ""
+  const textB = multiText.results?.find((entry) => entry.tabId === tabB.id)?.text ?? ""
+  if (!textA.includes("acted:A:focused=true") || !textB.includes("acted:B:focused=true")) {
+    throw new Error(`parallel session isolation or focus emulation failed: A=${textA} B=${textB}`)
+  }
+
+  await bridge.request("page.pointer", {
+    tabId: tabA.id,
+    selector: "#copy-clip",
+    click: true,
+    clipboard: true,
+    cursor: false,
+  })
+  const clipA = await bridge.request("page.text", { tabId: tabA.id })
+  if (!String(clipA.text).includes("clip-ok:A")) {
+    throw new Error(`background clipboard click failed: ${clipA.text}`)
+  }
+
+  const multiOpen = await bridge.request("tabs.open", {
+    urls: [`${fixtureUrl}/parallel?id=M1`, `${fixtureUrl}/parallel?id=M2`],
+    sessionId: "session-multi",
+  })
+  if (!Array.isArray(multiOpen.tabs) || multiOpen.tabs.length !== 2) {
+    throw new Error(`multi-url open failed: ${JSON.stringify(multiOpen)}`)
+  }
+  let ambiguousFailed = false
+  try {
+    await bridge.request("page.text", { sessionId: "session-multi" })
+  } catch (error) {
+    if (String(error).includes("multiple agent tabs")) ambiguousFailed = true
+  }
+  if (!ambiguousFailed) throw new Error("expected multi-tab session without tabId to require tabId")
+
+  await bridge.request("status", { idleDetachMs: 250 })
+  await bridge.request("page.text", { tabId: tabA.id })
+  await new Promise((resolve) => setTimeout(resolve, 450))
+  const afterIdle = await bridge.request("status")
+  if ((afterIdle.attached ?? []).length !== 0) {
+    throw new Error(`expected idle debugger detach, still attached: ${JSON.stringify(afterIdle.attached)}`)
+  }
+  log("parallel sessions, multi-tab reads, clipboard lock, and idle debugger detach ok")
 
   console.log("\nE2E OK")
 } finally {

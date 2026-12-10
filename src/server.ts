@@ -96,7 +96,9 @@ const createState = async (): Promise<browser.ToolState> => {
   return { channel }
 }
 
-export const createMcpServer = (state: browser.ToolState): McpServer => {
+export const createMcpServer = (sharedState: browser.ToolState, sessionId?: string): McpServer => {
+  const state: browser.ToolState =
+    sessionId === undefined ? sharedState : { ...sharedState, sessionId }
   const server = new McpServer({ name: "tabsmith", version: VERSION })
 
   server.registerTool(
@@ -137,14 +139,22 @@ export const createMcpServer = (state: browser.ToolState): McpServer => {
   server.registerTool(
     "browser_open",
     {
-      title: "Open tab",
+      title: "Open tab(s)",
       description:
-        "Open a URL in a new Chrome tab. The tab joins the Tabsmith tab group so the user can see what the agent opened.",
+        "Open one URL or several URLs in new Chrome tabs. Tabs join the Tabsmith tab group and are tracked per MCP session.",
       inputSchema: {
-        url: z.string().describe("URL to open. Bare domains are prefixed with https://."),
+        url: z
+          .string()
+          .optional()
+          .describe("Single URL to open. Bare domains are prefixed with https://."),
+        urls: z
+          .array(z.string().min(1))
+          .min(1)
+          .optional()
+          .describe("Multiple URLs to open concurrently; returns all opened tab ids."),
       },
     },
-    async ({ url }) => asResult(await browser.open(state, url)),
+    async ({ url, urls }) => asResult(await browser.open(state, url, { urls })),
   )
 
   server.registerTool(
@@ -174,7 +184,12 @@ export const createMcpServer = (state: browser.ToolState): McpServer => {
           .number()
           .int()
           .optional()
-          .describe("Tab id. Defaults to the last agent tab, then the active tab."),
+          .describe("Tab id. Required when this session has more than one agent tab."),
+        tabIds: z
+          .array(z.number().int())
+          .min(1)
+          .optional()
+          .describe("Read snapshots from several tabs concurrently."),
         scope: z.string().optional().describe("CSS selector limiting the snapshot subtree."),
         filter: z
           .string()
@@ -195,8 +210,10 @@ export const createMcpServer = (state: browser.ToolState): McpServer => {
       },
       annotations: { readOnlyHint: true },
     },
-    async ({ tabId, scope, filter, limit, waitFor, reveal }) =>
-      asResult(await browser.snapshot(state, tabId, { scope, filter, limit, waitFor, reveal })),
+    async ({ tabId, tabIds, scope, filter, limit, waitFor, reveal }) =>
+      asResult(
+        await browser.snapshot(state, tabId, { tabIds, scope, filter, limit, waitFor, reveal }),
+      ),
   )
 
   server.registerTool(
@@ -223,6 +240,12 @@ export const createMcpServer = (state: browser.ToolState): McpServer => {
           .max(3)
           .optional()
           .describe("Click count: 1 (single), 2 (double), or 3 (triple click)."),
+        clipboard: z
+          .boolean()
+          .optional()
+          .describe(
+            "Acquire the global clipboard lock and activate the tab briefly for real clipboard buttons.",
+          ),
         text: z.string().optional().describe("Type this text after moving or clicking."),
         replace: z
           .boolean()
@@ -309,13 +332,18 @@ export const createMcpServer = (state: browser.ToolState): McpServer => {
     "browser_text",
     {
       title: "Read page text",
-      description: "Read the visible text of a tab, capped at 6000 characters.",
+      description: "Read the visible text of one or more tabs, capped at 6000 characters per tab.",
       inputSchema: {
         tabId: z
           .number()
           .int()
           .optional()
-          .describe("Tab id. Defaults to the last agent tab, then the active tab."),
+          .describe("Tab id. Required when this session has more than one agent tab."),
+        tabIds: z
+          .array(z.number().int())
+          .min(1)
+          .optional()
+          .describe("Read visible text from several tabs concurrently."),
         waitFor: waitForSchema,
         reveal: z
           .boolean()
@@ -324,8 +352,8 @@ export const createMcpServer = (state: browser.ToolState): McpServer => {
       },
       annotations: { readOnlyHint: true },
     },
-    async ({ tabId, waitFor, reveal }) =>
-      asResult(await browser.text(state, tabId, { waitFor, reveal })),
+    async ({ tabId, tabIds, waitFor, reveal }) =>
+      asResult(await browser.text(state, tabId, { tabIds, waitFor, reveal })),
   )
 
   server.registerTool(
@@ -377,13 +405,18 @@ export const createMcpServer = (state: browser.ToolState): McpServer => {
     "browser_screenshot",
     {
       title: "Screenshot tab",
-      description: "Capture the visible tab as a PNG image.",
+      description: "Capture one or more tabs as PNG images.",
       inputSchema: {
         tabId: z
           .number()
           .int()
           .optional()
-          .describe("Tab id. Defaults to the last agent tab, then the active tab."),
+          .describe("Tab id. Required when this session has more than one agent tab."),
+        tabIds: z
+          .array(z.number().int())
+          .min(1)
+          .optional()
+          .describe("Capture screenshots of several tabs concurrently."),
         annotate: z
           .boolean()
           .optional()
@@ -392,8 +425,8 @@ export const createMcpServer = (state: browser.ToolState): McpServer => {
       },
       annotations: { readOnlyHint: true },
     },
-    async ({ tabId, annotate, waitFor }) =>
-      asResult(await browser.screenshot(state, tabId, { annotate, waitFor })),
+    async ({ tabId, tabIds, annotate, waitFor }) =>
+      asResult(await browser.screenshot(state, tabId, { tabIds, annotate, waitFor })),
   )
 
   server.registerTool(
@@ -495,7 +528,7 @@ export const createMcpServer = (state: browser.ToolState): McpServer => {
 
 export async function startStdio(): Promise<void> {
   const state = await createState()
-  const server = createMcpServer(state)
+  const server = createMcpServer(state, crypto.randomUUID())
   const transport = new StdioServerTransport()
   await server.connect(transport)
   log(

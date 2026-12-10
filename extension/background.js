@@ -1,6 +1,13 @@
 import { copyElementValue, keyAction, pointerAction, uploadAction } from "./actions.js"
 import { runBatch, runFill } from "./batch.js"
-import { attached, clearInflight, delay, ensureAttached } from "./cdp.js"
+import {
+  attached,
+  clearInflight,
+  delay,
+  ensureAttached,
+  getIdleDetachMs,
+  setIdleDetachMs,
+} from "./cdp.js"
 import { captureScreenshot, captureSnapshot, captureText, observeTab } from "./observe.js"
 import {
   isSameDocumentNavigation,
@@ -9,16 +16,15 @@ import {
   waitForLoad,
   waitForNextComplete,
 } from "./settle.js"
+import { ensureGroup, openTabs, resolveTab, withTabLock } from "./tabs.js"
 
 const DEFAULT_PORT = 47389
 const RECONNECT_ALARM = "tabsmith-browser-reconnect"
-const GROUP_TITLE = "Tabsmith"
 
 let socket = null
 let pendingPairCode = null
 let reconnectDelay = 1000
 let connecting = false
-let lastAgentTabId = null
 let status = { phase: "idle", paired: false, connected: false, error: null, bridgePort: DEFAULT_PORT }
 
 async function settings() {
@@ -177,34 +183,6 @@ async function requestApproval() {
   send({ t: "pair-request" })
 }
 
-async function resolveTab(tabId) {
-  if (typeof tabId === "number") {
-    const tab = await chrome.tabs.get(tabId).catch(() => null)
-    if (!tab) throw new Error(`tab ${tabId} not found`)
-    return tab
-  }
-  if (lastAgentTabId !== null) {
-    const tab = await chrome.tabs.get(lastAgentTabId).catch(() => null)
-    if (tab) return tab
-    lastAgentTabId = null
-  }
-  const [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true })
-  if (!active) throw new Error("no active tab to act on")
-  return active
-}
-
-async function ensureGroup(windowId, tabId) {
-  const groups = await chrome.tabGroups.query({ windowId })
-  const existing = groups.find((group) => group.title === GROUP_TITLE)
-  if (existing) {
-    await chrome.tabs.group({ tabIds: [tabId], groupId: existing.id })
-    return existing.id
-  }
-  const groupId = await chrome.tabs.group({ tabIds: [tabId], createProperties: { windowId } })
-  await chrome.tabGroups.update(groupId, { title: GROUP_TITLE, color: "yellow", collapsed: false })
-  return groupId
-}
-
 async function navigateTab(tab, params) {
   const raw = String(params?.url ?? "").trim()
   if (!raw) throw new Error("navigate needs a url")
@@ -230,9 +208,7 @@ async function navigateTab(tab, params) {
   }
 }
 
-async function snapshot(params) {
-  const tab = await resolveTab(params?.tabId)
-  const tabId = tab.id
+async function snapshotOne(tabId, params) {
   await waitForLoad(tabId)
   await ensureAttached(tabId)
   if (params?.settle !== false) await settlePage(tabId, { maxWaitMs: 1500 })
@@ -240,14 +216,58 @@ async function snapshot(params) {
   return captureSnapshot(tabId, params ?? {})
 }
 
+async function textOne(tabId, params) {
+  await waitForLoad(tabId)
+  await ensureAttached(tabId)
+  if (params?.settle !== false) await settlePage(tabId, { maxWaitMs: 1500 })
+  if (params?.waitFor) await waitForCondition(tabId, params.waitFor)
+  return captureText(tabId)
+}
+
+async function screenshotOne(tabId, params) {
+  await waitForLoad(tabId)
+  await ensureAttached(tabId)
+  if (params?.settle !== false) await settlePage(tabId, { maxWaitMs: 1500 })
+  if (params?.waitFor) await waitForCondition(tabId, params.waitFor)
+  return captureScreenshot(tabId, { annotate: params?.annotate === true })
+}
+
+async function runAcrossTabs(tabIds, runner) {
+  const results = await Promise.all(
+    tabIds.map(async (rawId) => {
+      const tabId = Number(rawId)
+      try {
+        const tab = await resolveTab(tabId)
+        const payload = await withTabLock(tab.id, () => runner(tab.id))
+        return { tabId: tab.id, ok: true, ...payload }
+      } catch (error) {
+        return {
+          tabId,
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+        }
+      }
+    }),
+  )
+  return { results }
+}
+
+async function withResolvedTab(params, fn) {
+  const tab = await resolveTab(params?.tabId, params?.sessionId)
+  return withTabLock(tab.id, () => fn(tab))
+}
+
 async function handleRequest(method, params) {
   switch (method) {
     case "status":
+      if (typeof params?.idleDetachMs === "number") setIdleDetachMs(params.idleDetachMs)
       return {
         version: chrome.runtime.getManifest().version,
+        versionName: chrome.runtime.getManifest().version_name ?? chrome.runtime.getManifest().version,
         browser: navigator.userAgent,
         port: status.bridgePort,
         attached: [...attached],
+        idleDetachMs: getIdleDetachMs(),
       }
     case "tabs.list": {
       const tabs = await chrome.tabs.query({})
@@ -261,57 +281,42 @@ async function handleRequest(method, params) {
         url: tab.url,
       }))
     }
-    case "tabs.open": {
-      const raw = typeof params?.url === "string" && params.url.trim() ? params.url.trim() : "about:blank"
-      const url = /^[a-z][a-z0-9+.-]*:/i.test(raw) ? raw : `https://${raw}`
-      const tab = await chrome.tabs.create({ url, active: params?.active !== false })
-      lastAgentTabId = tab.id ?? null
-      if (tab.id !== undefined) await waitForLoad(tab.id)
-      let groupId = null
-      try {
-        groupId = await ensureGroup(tab.windowId, tab.id)
-      } catch {
-        groupId = null
-      }
-      return { id: tab.id, windowId: tab.windowId, url: tab.url ?? url, active: tab.active, groupId }
-    }
+    case "tabs.open":
+      return openTabs(params)
     case "tabs.group": {
-      const tab = await resolveTab(params?.tabId)
+      const tab = await resolveTab(params?.tabId, params?.sessionId)
       const groupId = await ensureGroup(tab.windowId, tab.id)
       return { tabId: tab.id, groupId }
     }
     case "page.snapshot":
-      return snapshot(params)
+      if (Array.isArray(params?.tabIds) && params.tabIds.length > 0) {
+        return runAcrossTabs(params.tabIds, (tabId) => snapshotOne(tabId, params))
+      }
+      return withResolvedTab(params, (tab) => snapshotOne(tab.id, params))
     case "page.pointer":
-      return pointerAction(await resolveTab(params?.tabId), params)
+      return withResolvedTab(params, (tab) => pointerAction(tab, params))
     case "page.key":
-      return keyAction(await resolveTab(params?.tabId), params)
+      return withResolvedTab(params, (tab) => keyAction(tab, params))
     case "page.upload":
-      return uploadAction(await resolveTab(params?.tabId), params)
+      return withResolvedTab(params, (tab) => uploadAction(tab, params))
     case "page.batch":
-      return runBatch(await resolveTab(params?.tabId), params, navigateTab)
+      return withResolvedTab(params, (tab) => runBatch(tab, params, navigateTab))
     case "page.fill":
-      return runFill(await resolveTab(params?.tabId), params, navigateTab)
-    case "page.text": {
-      const tab = await resolveTab(params?.tabId)
-      await waitForLoad(tab.id)
-      await ensureAttached(tab.id)
-      if (params?.settle !== false) await settlePage(tab.id, { maxWaitMs: 1500 })
-      if (params?.waitFor) await waitForCondition(tab.id, params.waitFor)
-      return captureText(tab.id)
-    }
+      return withResolvedTab(params, (tab) => runFill(tab, params, navigateTab))
+    case "page.text":
+      if (Array.isArray(params?.tabIds) && params.tabIds.length > 0) {
+        return runAcrossTabs(params.tabIds, (tabId) => textOne(tabId, params))
+      }
+      return withResolvedTab(params, (tab) => textOne(tab.id, params))
     case "page.navigate":
-      return navigateTab(await resolveTab(params?.tabId), params)
+      return withResolvedTab(params, (tab) => navigateTab(tab, params))
     case "page.copy":
-      return copyElementValue(await resolveTab(params?.tabId), params)
-    case "page.screenshot": {
-      const tab = await resolveTab(params?.tabId)
-      await waitForLoad(tab.id)
-      await ensureAttached(tab.id)
-      if (params?.settle !== false) await settlePage(tab.id, { maxWaitMs: 1500 })
-      if (params?.waitFor) await waitForCondition(tab.id, params.waitFor)
-      return captureScreenshot(tab.id, { annotate: params?.annotate === true })
-    }
+      return withResolvedTab(params, (tab) => copyElementValue(tab, params))
+    case "page.screenshot":
+      if (Array.isArray(params?.tabIds) && params.tabIds.length > 0) {
+        return runAcrossTabs(params.tabIds, (tabId) => screenshotOne(tabId, params))
+      }
+      return withResolvedTab(params, (tab) => screenshotOne(tab.id, params))
     case "extension.reload":
       setTimeout(() => chrome.runtime.reload(), 50)
       return { reloading: true }

@@ -266,4 +266,50 @@ describe("tools waitFor and cursor defaults", () => {
     expect(calls[0]?.method).toBe("page.fill")
     expect(res.metadata.error).toBeUndefined()
   })
+
+  test("multi-tab reads and multi-url open forward sessionId and tabIds", async () => {
+    const { channel, calls } = makeChannel((method) => {
+      if (method === "tabs.open") {
+        return {
+          tabs: [
+            { id: 10, url: "https://a.example", groupId: 1 },
+            { id: 11, url: "https://b.example", groupId: 1 },
+          ],
+        }
+      }
+      if (method === "page.text") {
+        return {
+          results: [
+            { tabId: 10, ok: true, title: "A", url: "https://a.example", text: "Alpha" },
+            { tabId: 11, ok: true, title: "B", url: "https://b.example", text: "Beta" },
+          ],
+        }
+      }
+      return {
+        results: [
+          { tabId: 10, ok: true, data: "aW1nMQ==" },
+          { tabId: 11, ok: false, error: "tab 11 not found" },
+        ],
+      }
+    })
+    const state = { channel, sessionId: "sess-1" }
+
+    const opened = await browser.open(state, undefined, {
+      urls: ["https://a.example", "https://b.example"],
+    })
+    expect(calls[0]?.params).toEqual({
+      urls: ["https://a.example", "https://b.example"],
+      sessionId: "sess-1",
+    })
+    expect(opened.content[0]?.type === "text" && opened.content[0].text).toContain("[10]")
+    expect(opened.content[0]?.type === "text" && opened.content[0].text).toContain("[11]")
+
+    const texts = await browser.text(state, undefined, { tabIds: [10, 11] })
+    expect(calls[1]?.params).toMatchObject({ tabIds: [10, 11], sessionId: "sess-1" })
+    expect(texts.content[0]?.type === "text" && texts.content[0].text).toContain("Alpha")
+    expect(texts.content[0]?.type === "text" && texts.content[0].text).toContain("Beta")
+
+    const shots = await browser.screenshot(state, undefined, { tabIds: [10, 11] })
+    expect(shots.content.filter((part) => part.type === "image")).toHaveLength(1)
+  })
 })

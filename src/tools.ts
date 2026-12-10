@@ -4,15 +4,8 @@ import { bestEffort } from "./best-effort.ts"
 import { isStaleExtension } from "./bridge.ts"
 import type { PromiseBrowserChannel } from "./channel.ts"
 import { defaultCursor } from "./config.ts"
-import {
-  buildObservedContent,
-  formatSnapshot,
-  formatText,
-  type ObservationPayload,
-  type SnapshotPayload,
-  type ToolContentPart,
-} from "./format.ts"
-import { redactObservation, redactSecrets, redactSnapshot, redactTextPayload } from "./redact.ts"
+import { buildObservedContent, type ObservationPayload, type ToolContentPart } from "./format.ts"
+import { redactObservation, redactSecrets } from "./redact.ts"
 import { validateUploadFiles } from "./upload.ts"
 
 export type ObserveMode = "none" | "snapshot" | "text" | "screenshot"
@@ -24,6 +17,7 @@ export {
   type FillFieldInput,
   fill,
 } from "./tools-batch.ts"
+export { open, screenshot, snapshot, text } from "./tools-read.ts"
 
 export type WaitForInput =
   | string
@@ -43,7 +37,11 @@ export const requestTimeoutFor = (waitFor?: WaitForInput): number | undefined =>
 
 export type ToolState = {
   readonly channel: PromiseBrowserChannel
+  readonly sessionId?: string | undefined
 }
+
+const sessionField = (state: ToolState) =>
+  state.sessionId === undefined ? {} : { sessionId: state.sessionId }
 
 export type ToolResult = {
   readonly content: ToolContentPart[]
@@ -139,25 +137,11 @@ export const tabs = async (state: ToolState): Promise<ToolResult> => {
   }
 }
 
-export const open = async (state: ToolState, url: string | undefined): Promise<ToolResult> => {
-  try {
-    const tab = await state.channel.request<{
-      id?: number
-      url?: string
-      windowId?: number
-      groupId?: number | null
-    }>("tabs.open", { url })
-    const group = tab.groupId != null ? ` in group ${tab.groupId}` : ""
-    return ok(`Opened tab [${tab.id ?? "?"}] ${tab.url ?? url ?? "about:blank"}${group}`, { tab })
-  } catch (error) {
-    return fail(`Cannot open a tab: ${describe(error)}`, error)
-  }
-}
-
 export const group = async (state: ToolState, tabId: number | undefined): Promise<ToolResult> => {
   try {
     const result = await state.channel.request<{ tabId?: number; groupId?: number }>("tabs.group", {
       tabId,
+      ...sessionField(state),
     })
     return ok(
       `Tab [${result.tabId ?? "?"}] is now in the Tabsmith group (${result.groupId ?? "?"})`,
@@ -165,36 +149,6 @@ export const group = async (state: ToolState, tabId: number | undefined): Promis
     )
   } catch (error) {
     return fail(`Cannot group the tab: ${describe(error)}`, error)
-  }
-}
-
-export const snapshot = async (
-  state: ToolState,
-  tabId: number | undefined,
-  options: {
-    readonly waitFor?: WaitForInput | undefined
-    readonly reveal?: boolean | undefined
-    readonly scope?: string | undefined
-    readonly filter?: string | undefined
-    readonly limit?: number | undefined
-  } = {},
-): Promise<ToolResult> => {
-  try {
-    const raw = await state.channel.request<SnapshotPayload>(
-      "page.snapshot",
-      {
-        tabId,
-        ...(options.waitFor === undefined ? {} : { waitFor: options.waitFor }),
-        ...(options.scope === undefined ? {} : { scope: options.scope }),
-        ...(options.filter === undefined ? {} : { filter: options.filter }),
-        ...(options.limit === undefined ? {} : { limit: options.limit }),
-      },
-      requestTimeoutFor(options.waitFor),
-    )
-    const result = options.reveal === true ? raw : redactSnapshot(raw)
-    return ok(formatSnapshot(result), { ...result })
-  } catch (error) {
-    return fail(`Cannot snapshot the page: ${describe(error)}`, error)
   }
 }
 
@@ -208,6 +162,7 @@ export const pointer = async (
     y?: number | undefined
     click?: boolean | undefined
     clickCount?: number | undefined
+    clipboard?: boolean | undefined
     text?: string | undefined
     replace?: boolean | undefined
     cursor?: boolean | undefined
@@ -219,6 +174,7 @@ export const pointer = async (
   try {
     const payload = {
       ...input,
+      ...sessionField(state),
       cursor: input.cursor ?? defaultCursor(),
     }
     const raw = await state.channel.request<{
@@ -298,7 +254,7 @@ export const key = async (
       urlChanged?: boolean
       url?: string
       observation?: ObservationPayload
-    }>("page.key", input, requestTimeoutFor(input.waitFor))
+    }>("page.key", { ...input, ...sessionField(state) }, requestTimeoutFor(input.waitFor))
     const result =
       input.reveal === true || raw.observation === undefined
         ? raw
@@ -340,6 +296,7 @@ export const upload = async (
       "page.upload",
       {
         tabId: input.tabId,
+        ...sessionField(state),
         ref: input.ref,
         selector: input.selector,
         files,
@@ -360,35 +317,6 @@ export const upload = async (
     }
   } catch (error) {
     return fail(`Cannot upload file(s): ${describe(error)}`, error)
-  }
-}
-
-export const text = async (
-  state: ToolState,
-  tabId: number | undefined,
-  options: {
-    readonly waitFor?: WaitForInput | undefined
-    readonly reveal?: boolean | undefined
-  } = {},
-): Promise<ToolResult> => {
-  try {
-    const raw = await state.channel.request<{ title?: string; url?: string; text?: string }>(
-      "page.text",
-      {
-        tabId,
-        ...(options.waitFor === undefined ? {} : { waitFor: options.waitFor }),
-      },
-      requestTimeoutFor(options.waitFor),
-    )
-    const result = options.reveal === true ? raw : redactTextPayload(raw)
-    const body = (result.text ?? "").trim()
-    return ok(formatText(result), {
-      title: result.title,
-      url: result.url,
-      length: body.length,
-    })
-  } catch (error) {
-    return fail(`Cannot read the page text: ${describe(error)}`, error)
   }
 }
 
@@ -413,6 +341,7 @@ export const navigate = async (
       "page.navigate",
       {
         tabId,
+        ...sessionField(state),
         url,
         ...(options.waitFor === undefined ? {} : { waitFor: options.waitFor }),
         ...(options.observe === undefined ? {} : { observe: options.observe }),
@@ -442,7 +371,10 @@ export const copyRaw = async (
     readonly selector?: string | undefined
   },
 ): Promise<{ readonly tabId?: number; readonly value: string }> => {
-  const result = await state.channel.request<{ tabId?: number; value?: string }>("page.copy", input)
+  const result = await state.channel.request<{ tabId?: number; value?: string }>("page.copy", {
+    ...input,
+    ...sessionField(state),
+  })
   return {
     ...(result.tabId === undefined ? {} : { tabId: result.tabId }),
     value: result.value ?? "",
@@ -481,41 +413,5 @@ export const copy = async (
     )
   } catch (error) {
     return fail(`Cannot copy value: ${describe(error)}`, error)
-  }
-}
-
-export const screenshot = async (
-  state: ToolState,
-  tabId: number | undefined,
-  options: {
-    readonly waitFor?: WaitForInput | undefined
-    readonly annotate?: boolean | undefined
-  } = {},
-): Promise<ToolResult> => {
-  try {
-    const result = await state.channel.request<{
-      tabId?: number
-      data?: string
-      annotated?: boolean
-    }>(
-      "page.screenshot",
-      {
-        tabId,
-        ...(options.waitFor === undefined ? {} : { waitFor: options.waitFor }),
-        ...(options.annotate === undefined ? {} : { annotate: options.annotate }),
-      },
-      requestTimeoutFor(options.waitFor),
-    )
-    if (!result.data) return ok("Screenshot returned no data.", { tabId: result.tabId })
-    const note = result.annotated ? " (annotated with snapshot refs)" : ""
-    return {
-      content: [
-        { type: "text", text: `Screenshot of tab [${result.tabId ?? "?"}]${note}.` },
-        { type: "image", data: result.data, mimeType: "image/png" },
-      ],
-      metadata: { tabId: result.tabId, ...(result.annotated ? { annotated: true } : {}) },
-    }
-  } catch (error) {
-    return fail(`Cannot take a screenshot: ${describe(error)}`, error)
   }
 }
