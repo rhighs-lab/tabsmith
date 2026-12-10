@@ -138,6 +138,13 @@ const main = async (args: readonly string[]): Promise<number> => {
 
   await writeFile(pkgPath, bumpPackage(pkgText, version))
   await writeFile(manifestPath, bumpManifest(manifestText, version))
+  const format = Bun.spawnSync(["bunx", "biome", "format", "--write", ...RELEASE_FILES], {
+    cwd: root,
+    stderr: "pipe",
+  })
+  if (format.exitCode !== 0) {
+    throw new Error(`biome format failed: ${format.stderr.toString().trim()}`)
+  }
   git("add", ...RELEASE_FILES)
   git("commit", "-m", `chore(release): prepare ${version}`)
   console.log(
