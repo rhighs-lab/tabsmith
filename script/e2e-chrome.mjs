@@ -159,6 +159,34 @@ const fixtureServer = Bun.serve({
         { headers: { "content-type": "text/html; charset=utf-8" } },
       )
     }
+    if (pathname === "/observe-start") {
+      return new Response(
+        `<!doctype html><html><head><meta charset="utf-8"><title>Observe Start</title></head><body>
+          <a id="go-next" href="/observe-next">Go Next</a>
+        </body></html>`,
+        { headers: { "content-type": "text/html; charset=utf-8" } },
+      )
+    }
+    if (pathname === "/observe-next") {
+      return new Response(
+        `<!doctype html><html><head><meta charset="utf-8"><title>Observe Next</title></head><body>
+          <button id="after-btn">Arrived Button</button>
+        </body></html>`,
+        { headers: { "content-type": "text/html; charset=utf-8" } },
+      )
+    }
+    if (pathname === "/covered") {
+      return new Response(
+        `<!doctype html><html><head><meta charset="utf-8"><title>Covered</title><style>
+          #target-btn{position:fixed;top:40px;left:40px;width:160px;height:40px}
+          #blocker{position:fixed;top:30px;left:30px;width:200px;height:80px;background:rgba(0,0,0,0.4);z-index:10}
+        </style></head><body>
+          <button id="target-btn">Hidden Target</button>
+          <div id="blocker">Intercepting Overlay</div>
+        </body></html>`,
+        { headers: { "content-type": "text/html; charset=utf-8" } },
+      )
+    }
     return new Response("not found", { status: 404 })
   },
 })
@@ -349,6 +377,41 @@ try {
   }
   if (!waitFailed) throw new Error("waitFor should have timed out for #never-exists")
   log("waitFor match + timeout ok")
+
+  const navObs = await bridge.request("page.navigate", {
+    tabId: tab.id,
+    url: `${fixtureUrl}/observe-start`,
+    observe: "snapshot",
+  })
+  const nextLink = navObs.observation?.elements?.find((element) => element.text.includes("Go Next"))
+  if (!nextLink) throw new Error(`navigate observe:snapshot failed: ${JSON.stringify(navObs)}`)
+  const clickObs = await bridge.request("page.pointer", {
+    tabId: tab.id,
+    ref: nextLink.ref,
+    click: true,
+    cursor: false,
+    observe: "snapshot",
+  })
+  if (clickObs.urlChanged !== true || clickObs.hitTarget !== true) {
+    throw new Error(`unexpected click feedback: ${JSON.stringify(clickObs)}`)
+  }
+  const arrived = clickObs.observation?.elements?.find((element) =>
+    element.text.includes("Arrived Button"),
+  )
+  if (!arrived) throw new Error(`pointer observe:snapshot failed: ${JSON.stringify(clickObs)}`)
+  log("navigate + pointer observe:snapshot & urlChanged ok")
+
+  await bridge.request("page.navigate", { tabId: tab.id, url: `${fixtureUrl}/covered` })
+  const coveredClick = await bridge.request("page.pointer", {
+    tabId: tab.id,
+    selector: "#target-btn",
+    click: true,
+    cursor: false,
+  })
+  if (coveredClick.hitTarget !== false || !String(coveredClick.hitElement ?? "").includes("blocker")) {
+    throw new Error(`expected mismatched click target: ${JSON.stringify(coveredClick)}`)
+  }
+  log(`covered click detection ok (${coveredClick.hitElement})`)
 
   console.log("\nE2E OK")
 } finally {

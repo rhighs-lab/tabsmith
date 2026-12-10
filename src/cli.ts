@@ -108,6 +108,7 @@ Usage:
 Flags:
   --json                   Print tool results as JSON on stdout
   --out -                  Write the screenshot PNG to stdout
+  --observe <mode>         Return snapshot, text, or screenshot after pointer/navigate
   --wait-selector <css>    Wait until a CSS selector appears
   --wait-text <text>       Wait until visible text appears
   --wait-url <pattern>     Wait until the tab URL matches
@@ -227,6 +228,52 @@ const cursorFlag = (flags: ParsedArgs["flags"]): boolean | undefined => {
   if (normalized === "false" || normalized === "0" || normalized === "off") return false
   if (normalized === "true" || normalized === "1" || normalized === "on") return true
   throw new Error("--cursor must be true or false")
+}
+
+const observeFlag = (flags: ParsedArgs["flags"]): browser.ObserveMode | undefined => {
+  const raw = stringFlag(flags, "observe")
+  if (raw === undefined) return undefined
+  if (raw === "none" || raw === "snapshot" || raw === "text" || raw === "screenshot") return raw
+  throw new Error("--observe must be none, snapshot, text, or screenshot")
+}
+
+const writeOptionalImage = async (
+  result: ToolResult,
+  flags: ParsedArgs["flags"],
+  tabId: number | undefined,
+): Promise<string | undefined> => {
+  const image = result.content.find((part) => part.type === "image")
+  if (image === undefined) return undefined
+  const out = stringFlag(flags, "out")
+  if (out === "-") {
+    process.stdout.write(Buffer.from(image.data, "base64"))
+    return "-"
+  }
+  const stamp = new Date().toISOString().slice(0, 19).replaceAll(":", "-").replace("T", "-")
+  const target = path.resolve(out ?? `tabsmith-${tabId ?? "active"}-${stamp}.png`)
+  await Bun.write(target, Buffer.from(image.data, "base64"))
+  return target
+}
+
+const withObservedTool = async (
+  json: boolean,
+  flags: ParsedArgs["flags"],
+  tabId: number | undefined,
+  action: (state: browser.ToolState) => Promise<ToolResult>,
+): Promise<number> => {
+  const channel = await openChannel()
+  try {
+    const result = await action({ channel })
+    if (json) return printResult(result, true)
+    const error = errorOf(result)
+    if (error !== undefined) return printResult(result, false)
+    const written = await writeOptionalImage(result, flags, tabId)
+    if (written === "-") return 0
+    console.log(written ? `${textOf(result)}\nwrote ${written}` : textOf(result))
+    return 0
+  } finally {
+    await bestEffort("releasing the browser bridge", () => channel.stop())
+  }
 }
 
 const screenshot = async (flags: ParsedArgs["flags"], tabId: number | undefined) => {
@@ -427,8 +474,11 @@ const main = async () => {
         process.exitCode = fail("navigate needs a URL")
         return
       }
-      process.exitCode = await withTool(json, (state) =>
-        browser.navigate(state, tabId, url, { waitFor: waitForFlags(flags) }),
+      process.exitCode = await withObservedTool(json, flags, tabId, (state) =>
+        browser.navigate(state, tabId, url, {
+          waitFor: waitForFlags(flags),
+          observe: observeFlag(flags),
+        }),
       )
       return
     }
@@ -441,7 +491,7 @@ const main = async () => {
         process.exitCode = fail("pointer needs --ref, --selector, or both --x and --y")
         return
       }
-      process.exitCode = await withTool(json, (state) =>
+      process.exitCode = await withObservedTool(json, flags, tabId, (state) =>
         browser.pointer(state, {
           tabId,
           ref,
@@ -452,6 +502,7 @@ const main = async () => {
           text: stringFlag(flags, "text"),
           cursor: cursorFlag(flags),
           waitFor: waitForFlags(flags),
+          observe: observeFlag(flags),
         }),
       )
       return

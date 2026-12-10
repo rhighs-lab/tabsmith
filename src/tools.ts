@@ -1,6 +1,16 @@
 import { isStaleExtension } from "./bridge.ts"
 import type { PromiseBrowserChannel } from "./channel.ts"
 import { defaultCursor } from "./config.ts"
+import {
+  buildObservedContent,
+  formatSnapshot,
+  formatText,
+  type ObservationPayload,
+  type SnapshotPayload,
+  type ToolContentPart,
+} from "./format.ts"
+
+export type ObserveMode = "none" | "snapshot" | "text" | "screenshot"
 
 export type WaitForInput =
   | string
@@ -23,10 +33,7 @@ export type ToolState = {
 }
 
 export type ToolResult = {
-  readonly content: Array<
-    | { readonly type: "text"; readonly text: string }
-    | { readonly type: "image"; readonly data: string; readonly mimeType: string }
-  >
+  readonly content: ToolContentPart[]
   readonly metadata: Record<string, unknown>
 }
 
@@ -37,15 +44,6 @@ type TabSummary = {
   readonly groupId?: number
   readonly title?: string
   readonly url?: string
-}
-
-type SnapshotElement = {
-  readonly ref?: string
-  readonly tag?: string
-  readonly type?: string
-  readonly text?: string
-  readonly href?: string
-  readonly offscreen?: boolean
 }
 
 const ok = (text: string, metadata: Record<string, unknown> = {}): ToolResult => ({
@@ -163,32 +161,12 @@ export const snapshot = async (
   options: { readonly waitFor?: WaitForInput | undefined } = {},
 ): Promise<ToolResult> => {
   try {
-    const result = await state.channel.request<{
-      title?: string
-      url?: string
-      elements?: SnapshotElement[]
-    }>(
+    const result = await state.channel.request<SnapshotPayload>(
       "page.snapshot",
       { tabId, ...(options.waitFor === undefined ? {} : { waitFor: options.waitFor }) },
       requestTimeoutFor(options.waitFor),
     )
-    const elements = result.elements ?? []
-    const lines = elements.map((element) => {
-      const parts = [`[${element.ref ?? "?"}]`, element.tag ?? "?"]
-      if (element.type) parts.push(`(${element.type})`)
-      if (element.text) parts.push(`"${element.text}"`)
-      if (element.href) parts.push(`— ${element.href}`)
-      if (element.offscreen) parts.push("(offscreen)")
-      return parts.join(" ")
-    })
-    return ok(
-      [
-        `${result.title ?? "(untitled)"} — ${result.url ?? ""}`,
-        `${elements.length} element(s):`,
-        ...lines,
-      ].join("\n"),
-      { ...result },
-    )
+    return ok(formatSnapshot(result), { ...result })
   } catch (error) {
     return fail(`Cannot snapshot the page: ${describe(error)}`, error)
   }
@@ -206,6 +184,7 @@ export const pointer = async (
     text?: string | undefined
     cursor?: boolean | undefined
     waitFor?: WaitForInput | undefined
+    observe?: ObserveMode | undefined
   },
 ): Promise<ToolResult> => {
   try {
@@ -219,12 +198,27 @@ export const pointer = async (
       y?: number
       clicked?: boolean
       target?: string
+      urlChanged?: boolean
+      url?: string
+      hitTarget?: boolean
+      hitElement?: string
+      observation?: ObservationPayload
     }>("page.pointer", payload, requestTimeoutFor(input.waitFor))
     const action = result.clicked ? "Clicked" : "Moved the pointer to"
     const target = result.target ? ` — ${result.target}` : ""
-    return ok(`${action} (${result.x}, ${result.y}) on tab [${result.tabId ?? "?"}]${target}`, {
-      result,
-    })
+    const lines = [`${action} (${result.x}, ${result.y}) on tab [${result.tabId ?? "?"}]${target}`]
+    if (result.clicked && result.urlChanged) {
+      lines.push(`url changed: ${result.url ?? ""}`)
+    }
+    if (result.clicked && result.hitTarget === false) {
+      lines.push(
+        `warning: click landed on ${result.hitElement ?? "a different element"} instead of the resolved target`,
+      )
+    }
+    return {
+      content: buildObservedContent(lines.join("\n"), result.observation),
+      metadata: { result },
+    }
   } catch (error) {
     return fail(`Cannot move the pointer: ${describe(error)}`, error)
   }
@@ -245,18 +239,11 @@ export const text = async (
       requestTimeoutFor(options.waitFor),
     )
     const body = (result.text ?? "").trim()
-    const clipped =
-      body.length > 6000 ? `${body.slice(0, 6000)}\n…(${body.length - 6000} more characters)` : body
-    return ok(
-      [`${result.title ?? "(untitled)"} — ${result.url ?? ""}`, "", clipped || "(no text)"].join(
-        "\n",
-      ),
-      {
-        title: result.title,
-        url: result.url,
-        length: body.length,
-      },
-    )
+    return ok(formatText(result), {
+      title: result.title,
+      url: result.url,
+      length: body.length,
+    })
   } catch (error) {
     return fail(`Cannot read the page text: ${describe(error)}`, error)
   }
@@ -266,7 +253,10 @@ export const navigate = async (
   state: ToolState,
   tabId: number | undefined,
   url: string | undefined,
-  options: { readonly waitFor?: WaitForInput | undefined } = {},
+  options: {
+    readonly waitFor?: WaitForInput | undefined
+    readonly observe?: ObserveMode | undefined
+  } = {},
 ): Promise<ToolResult> => {
   try {
     const result = await state.channel.request<{
@@ -274,19 +264,23 @@ export const navigate = async (
       url?: string
       loaded?: boolean
       settled?: boolean
+      observation?: ObservationPayload
     }>(
       "page.navigate",
       {
         tabId,
         url,
         ...(options.waitFor === undefined ? {} : { waitFor: options.waitFor }),
+        ...(options.observe === undefined ? {} : { observe: options.observe }),
       },
       requestTimeoutFor(options.waitFor),
     )
     const suffix = result.loaded === false ? " (still loading)" : ""
-    return ok(`Navigated tab [${result.tabId ?? "?"}] to ${result.url ?? url ?? "?"}${suffix}`, {
-      result,
-    })
+    const summary = `Navigated tab [${result.tabId ?? "?"}] to ${result.url ?? url ?? "?"}${suffix}`
+    return {
+      content: buildObservedContent(summary, result.observation),
+      metadata: { result },
+    }
   } catch (error) {
     return fail(`Cannot navigate: ${describe(error)}`, error)
   }

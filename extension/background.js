@@ -1,4 +1,5 @@
 import { attached, cdp, clearInflight, delay, ensureAttached, evaluate, runInPage } from "./cdp.js"
+import { captureScreenshot, captureSnapshot, captureText, observeTab } from "./observe.js"
 import {
   isSameDocumentNavigation,
   settlePage,
@@ -225,19 +226,55 @@ async function rippleCursor(tabId, x, y) {
   return true
 }
 
+async function checkHitAtPoint(tabId, x, y, finder) {
+  const expression = `(() => {
+    const hit = document.elementFromPoint(${x}, ${y})
+    const describe = (node) => {
+      if (!node || node.nodeType !== 1) return null
+      const tag = node.tagName.toLowerCase()
+      const id = node.id ? "#" + node.id : ""
+      const label = String(node.innerText || node.value || node.getAttribute("aria-label") || "")
+        .trim()
+        .split(/\\s+/)
+        .join(" ")
+        .slice(0, 48)
+      return label ? tag + id + ' "' + label + '"' : tag + id
+    }
+    const hitElement = describe(hit)
+    if (!${finder ? "true" : "false"}) return { hitElement }
+    const el = ${finder ?? "null"}
+    if (!el) return { hitTarget: false, hitElement }
+    const matched = Boolean(
+      hit &&
+        (hit === el ||
+          el.contains(hit) ||
+          (hit.tagName === "LABEL" && hit.control === el)),
+    )
+    return { hitTarget: matched, hitElement }
+  })()`
+  try {
+    return await evaluate(tabId, expression)
+  } catch {
+    return null
+  }
+}
+
 async function pointer(params) {
   const tab = await resolveTab(params?.tabId)
   const tabId = tab.id
   await ensureAttached(tabId)
   const point = await resolvePoint(tabId, params)
   const useCursor = params?.cursor !== false
+  const urlBefore = (await chrome.tabs.get(tabId).catch(() => tab))?.url ?? ""
 
   const cursorShown = useCursor ? await moveCursor(tabId, point.x, point.y, point.label) : false
   if (cursorShown) await delay(420)
   await cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y })
 
   let clicked = false
+  let hitInfo = null
   if (params?.click) {
+    hitInfo = await checkHitAtPoint(tabId, point.x, point.y, point.finder)
     if (cursorShown) await rippleCursor(tabId, point.x, point.y)
     await cdp(tabId, "Input.dispatchMouseEvent", {
       type: "mousePressed",
@@ -267,14 +304,28 @@ async function pointer(params) {
     await waitForCondition(tabId, params.waitFor)
   }
 
-  return { tabId, x: point.x, y: point.y, clicked, target: point.label }
+  const observation = await observeTab(tabId, params?.observe)
+  const urlAfter = (await chrome.tabs.get(tabId).catch(() => tab))?.url ?? urlBefore
+  const urlChanged = clicked ? urlAfter !== urlBefore : undefined
+
+  return {
+    tabId,
+    x: point.x,
+    y: point.y,
+    clicked,
+    target: point.label,
+    ...(clicked ? { urlChanged, url: urlAfter } : {}),
+    ...(hitInfo && typeof hitInfo.hitTarget === "boolean" ? { hitTarget: hitInfo.hitTarget } : {}),
+    ...(hitInfo && hitInfo.hitElement ? { hitElement: hitInfo.hitElement } : {}),
+    ...(observation ? { observation } : {}),
+  }
 }
 
 const cleanLabel = (source) => `String(${source}).split(" ").filter(Boolean).join(" ").slice(0, 60)`
 
 async function resolvePoint(tabId, params) {
   if (typeof params?.x === "number" && typeof params?.y === "number") {
-    return { x: Math.round(params.x), y: Math.round(params.y), label: "coordinates" }
+    return { x: Math.round(params.x), y: Math.round(params.y), label: "coordinates", finder: null }
   }
 
   let finder
@@ -314,7 +365,7 @@ async function resolvePoint(tabId, params) {
     true,
   )
   if (!point) throw new Error("target not found — take a fresh snapshot")
-  return point
+  return { ...point, finder }
 }
 
 async function snapshot(params) {
@@ -324,7 +375,7 @@ async function snapshot(params) {
   await ensureAttached(tabId)
   if (params?.settle !== false) await settlePage(tabId, { maxWaitMs: 1500 })
   if (params?.waitFor) await waitForCondition(tabId, params.waitFor)
-  return runInPage(tabId, "snapshot")
+  return captureSnapshot(tabId)
 }
 
 async function handleRequest(method, params) {
@@ -377,12 +428,7 @@ async function handleRequest(method, params) {
       await ensureAttached(tab.id)
       if (params?.settle !== false) await settlePage(tab.id, { maxWaitMs: 1500 })
       if (params?.waitFor) await waitForCondition(tab.id, params.waitFor)
-      const current = await chrome.tabs.get(tab.id).catch(() => tab)
-      const text = await evaluate(
-        tab.id,
-        `(() => { const body = document.body; if (!body) return ""; return String(body.innerText || "").slice(0, 12000) })()`,
-      )
-      return { title: current.title ?? "", url: current.url ?? "", text: text ?? "" }
+      return captureText(tab.id)
     }
     case "page.navigate": {
       const tab = await resolveTab(params?.tabId)
@@ -401,8 +447,15 @@ async function handleRequest(method, params) {
       await ensureAttached(tab.id)
       const settled = await settlePage(tab.id, { maxWaitMs: 2500 })
       if (params?.waitFor) await waitForCondition(tab.id, params.waitFor)
+      const observation = await observeTab(tab.id, params?.observe, { settle: false })
       const updated = await chrome.tabs.get(tab.id).catch(() => tab)
-      return { tabId: tab.id, url: updated.url ?? url, loaded, settled }
+      return {
+        tabId: tab.id,
+        url: updated.url ?? url,
+        loaded,
+        settled,
+        ...(observation ? { observation } : {}),
+      }
     }
     case "page.screenshot": {
       const tab = await resolveTab(params?.tabId)
@@ -410,8 +463,7 @@ async function handleRequest(method, params) {
       await ensureAttached(tab.id)
       if (params?.settle !== false) await settlePage(tab.id, { maxWaitMs: 1500 })
       if (params?.waitFor) await waitForCondition(tab.id, params.waitFor)
-      const shot = await cdp(tab.id, "Page.captureScreenshot", { format: "png" })
-      return { tabId: tab.id, data: shot.data }
+      return captureScreenshot(tab.id)
     }
     case "extension.reload":
       setTimeout(() => chrome.runtime.reload(), 50)

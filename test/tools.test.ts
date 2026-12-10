@@ -102,4 +102,55 @@ describe("tools waitFor and cursor defaults", () => {
       expect(call.timeoutMs).toBe(19_000)
     }
   })
+
+  test("pointer formats observation, url change, and mismatched click target", async () => {
+    const { channel } = makeChannel(() => ({
+      tabId: 4,
+      x: 100,
+      y: 200,
+      clicked: true,
+      target: "Submit",
+      urlChanged: true,
+      url: "https://example.com/done",
+      hitTarget: false,
+      hitElement: 'div#modal "Dismiss"',
+      observation: {
+        kind: "snapshot",
+        title: "Done",
+        url: "https://example.com/done",
+        elements: [{ ref: "e1", tag: "button", text: "Continue" }],
+      },
+    }))
+
+    const result = await browser.pointer(
+      { channel },
+      { tabId: 4, ref: "e1", click: true, observe: "snapshot" },
+    )
+    const textPart = result.content[0]
+    expect(textPart?.type).toBe("text")
+    if (textPart?.type === "text") {
+      expect(textPart.text).toContain("url changed: https://example.com/done")
+      expect(textPart.text).toContain('warning: click landed on div#modal "Dismiss"')
+      expect(textPart.text).toContain('[e1] button "Continue"')
+    }
+  })
+
+  test("navigate with observe screenshot returns text summary and PNG image", async () => {
+    const { channel } = makeChannel(() => ({
+      tabId: 5,
+      url: "https://example.com",
+      loaded: true,
+      settled: true,
+      observation: { kind: "screenshot", tabId: 5, data: "cG5nZGF0YQ==" },
+    }))
+    const result = await browser.navigate({ channel }, 5, "https://example.com", {
+      observe: "screenshot",
+    })
+    expect(result.content).toHaveLength(2)
+    expect(result.content[1]).toEqual({
+      type: "image",
+      data: "cG5nZGF0YQ==",
+      mimeType: "image/png",
+    })
+  })
 })

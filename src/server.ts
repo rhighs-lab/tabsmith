@@ -25,6 +25,11 @@ const asResult = (result: ToolResult) => ({ content: result.content })
 
 const log = (message: string) => console.error(`[tabsmith] ${message}`)
 
+const observeSchema = z
+  .enum(["none", "snapshot", "text", "screenshot"])
+  .optional()
+  .describe("Settle the page after the action and return a snapshot, text, or screenshot.")
+
 const waitForSchema = z
   .union([
     z.string(),
@@ -173,6 +178,7 @@ export const createMcpServer = (state: browser.ToolState): McpServer => {
           .optional()
           .describe("Show animated cursor overlay (false skips animation delay)."),
         waitFor: waitForSchema,
+        observe: observeSchema,
       },
     },
     async (input) => asResult(await browser.pointer(state, input)),
@@ -209,10 +215,11 @@ export const createMcpServer = (state: browser.ToolState): McpServer => {
           .describe("Tab id. Defaults to the last agent tab, then the active tab."),
         url: z.string().describe("URL to load. Bare domains are prefixed with https://."),
         waitFor: waitForSchema,
+        observe: observeSchema,
       },
     },
-    async ({ tabId, url, waitFor }) =>
-      asResult(await browser.navigate(state, tabId, url, { waitFor })),
+    async ({ tabId, url, waitFor, observe }) =>
+      asResult(await browser.navigate(state, tabId, url, { waitFor, observe })),
   )
 
   server.registerTool(
