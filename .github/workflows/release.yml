@@ -16,7 +16,7 @@ jobs:
         include:
           - {
               name: darwin-arm64,
-              os: macos-14,
+              os: macos-15,
               bun_target: bun-darwin-arm64,
               native_smoke: true,
               codesign: true,
@@ -24,7 +24,7 @@ jobs:
             }
           - {
               name: darwin-x64,
-              os: macos-14,
+              os: macos-15,
               bun_target: bun-darwin-x64,
               native_smoke: false,
               codesign: true,
