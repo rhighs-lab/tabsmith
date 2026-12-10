@@ -5,7 +5,9 @@ const handledByTab = new Map()
 const waitersByTab = new Map()
 
 export function normalizeDialogPolicy(action, promptText) {
-  if (action !== "accept" && action !== "dismiss") return null
+  if (action !== "accept" && action !== "dismiss") {
+    return null
+  }
   return {
     action,
     ...(typeof promptText === "string" ? { promptText } : {}),
@@ -41,7 +43,9 @@ export function consumeHandledDialog(tabId) {
 
 export function assertNoPendingDialog(tabId) {
   const pending = pendingByTab.get(tabId)
-  if (!pending) return
+  if (!pending) {
+    return
+  }
   throw new Error(
     `a JavaScript ${pending.type} dialog is open on tab ${tabId}: ${JSON.stringify(pending.message)} — call browser_dialog to accept or dismiss it`,
   )
@@ -49,7 +53,9 @@ export function assertNoPendingDialog(tabId) {
 
 function notifyWaiters(tabId, dialog) {
   const waiters = waitersByTab.get(tabId)
-  if (!waiters || waiters.size === 0) return
+  if (!waiters || waiters.size === 0) {
+    return
+  }
   waitersByTab.delete(tabId)
   for (const resolve of waiters) {
     resolve(dialog)
@@ -134,7 +140,9 @@ export async function raceWithPendingDialog(tabId, promise) {
   })
   const cleanup = () => {
     const waiters = waitersByTab.get(tabId)
-    if (!waiters || !onDialog) return
+    if (!waiters || !onDialog) {
+      return
+    }
     waiters.delete(onDialog)
     if (waiters.size === 0) {
       waitersByTab.delete(tabId)

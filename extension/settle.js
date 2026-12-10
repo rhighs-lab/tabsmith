@@ -8,9 +8,13 @@ const DEFAULT_SETTLE_MAX_MS = 2_000
 const POLL_STEP_MS = 50
 
 export async function waitForLoad(tabId, timeoutMs = DEFAULT_LOAD_TIMEOUT_MS) {
-  if (hasPendingDialog(tabId)) return true
+  if (hasPendingDialog(tabId)) {
+    return true
+  }
   const tab = await chrome.tabs.get(tabId).catch(() => null)
-  if (tab?.status === "complete") return true
+  if (tab?.status === "complete") {
+    return true
+  }
   const outcome = await raceWithPendingDialog(tabId, waitForNextComplete(tabId, timeoutMs))
   return outcome.interrupted ? false : Boolean(outcome.value)
 }
@@ -22,7 +26,9 @@ export function waitForNextComplete(tabId, timeoutMs = DEFAULT_LOAD_TIMEOUT_MS) 
       resolve(false)
     }, timeoutMs)
     const listener = (id, info) => {
-      if (id !== tabId || info.status !== "complete") return
+      if (id !== tabId || info.status !== "complete") {
+        return
+      }
       clearTimeout(timer)
       chrome.tabs.onUpdated.removeListener(listener)
       resolve(true)
@@ -94,20 +100,32 @@ export async function settlePage(tabId, options = {}) {
   const deadline = Date.now() + maxWaitMs
 
   while (Date.now() < deadline) {
-    if (hasPendingDialog(tabId)) return false
+    if (hasPendingDialog(tabId)) {
+      return false
+    }
     while (inflightCount(tabId) > 0 && Date.now() < deadline) {
-      if (hasPendingDialog(tabId)) return false
+      if (hasPendingDialog(tabId)) {
+        return false
+      }
       await delay(POLL_STEP_MS)
     }
     const remaining = deadline - Date.now()
-    if (remaining <= 0 || hasPendingDialog(tabId)) return false
+    if (remaining <= 0 || hasPendingDialog(tabId)) {
+      return false
+    }
     try {
       const outcome = await raceWithPendingDialog(tabId, waitForDomQuiet(tabId, quietMs, remaining))
-      if (outcome.interrupted) return false
-      if (inflightCount(tabId) === 0) return Boolean(outcome.value)
+      if (outcome.interrupted) {
+        return false
+      }
+      if (inflightCount(tabId) === 0) {
+        return Boolean(outcome.value)
+      }
     } catch {
       const stillLeft = deadline - Date.now()
-      if (stillLeft <= 0 || hasPendingDialog(tabId)) return false
+      if (stillLeft <= 0 || hasPendingDialog(tabId)) {
+        return false
+      }
       await delay(Math.min(100, stillLeft))
     }
   }
@@ -115,17 +133,26 @@ export async function settlePage(tabId, options = {}) {
 }
 
 export function normalizeWaitFor(raw) {
-  if (raw === undefined || raw === null) return null
+  if (raw === undefined || raw === null) {
+    return null
+  }
   if (typeof raw === "string") {
     const trimmed = raw.trim()
-    if (!trimmed) return null
+    if (!trimmed) {
+      return null
+    }
     return { any: trimmed, timeoutMs: DEFAULT_WAIT_TIMEOUT_MS }
   }
-  if (typeof raw !== "object") return null
-  const selector = typeof raw.selector === "string" && raw.selector.trim() ? raw.selector.trim() : undefined
+  if (typeof raw !== "object") {
+    return null
+  }
+  const selector =
+    typeof raw.selector === "string" && raw.selector.trim() ? raw.selector.trim() : undefined
   const text = typeof raw.text === "string" && raw.text.length > 0 ? raw.text : undefined
   const url = typeof raw.url === "string" && raw.url.trim() ? raw.url.trim() : undefined
-  if (!selector && !text && !url) return null
+  if (!selector && !text && !url) {
+    return null
+  }
   const timeoutMs =
     typeof raw.timeoutMs === "number" && Number.isFinite(raw.timeoutMs) && raw.timeoutMs > 0
       ? Math.min(Math.round(raw.timeoutMs), 120_000)
@@ -151,10 +178,18 @@ export function urlMatchesPattern(actual, pattern) {
 
 function describeWaitFor(spec) {
   const parts = []
-  if (spec.selector) parts.push(`selector ${JSON.stringify(spec.selector)}`)
-  if (spec.text) parts.push(`text ${JSON.stringify(spec.text)}`)
-  if (spec.url) parts.push(`url matching ${JSON.stringify(spec.url)}`)
-  if (spec.any) parts.push(`selector or text ${JSON.stringify(spec.any)}`)
+  if (spec.selector) {
+    parts.push(`selector ${JSON.stringify(spec.selector)}`)
+  }
+  if (spec.text) {
+    parts.push(`text ${JSON.stringify(spec.text)}`)
+  }
+  if (spec.url) {
+    parts.push(`url matching ${JSON.stringify(spec.url)}`)
+  }
+  if (spec.any) {
+    parts.push(`selector or text ${JSON.stringify(spec.any)}`)
+  }
   return parts.join(" and ")
 }
 
@@ -194,7 +229,9 @@ async function checkDomCondition(tabId, spec) {
 
 export async function waitForCondition(tabId, rawWaitFor) {
   const spec = normalizeWaitFor(rawWaitFor)
-  if (!spec) return null
+  if (!spec) {
+    return null
+  }
   const started = Date.now()
   const deadline = started + spec.timeoutMs
   let lastUrl = ""
@@ -210,7 +247,9 @@ export async function waitForCondition(tabId, rawWaitFor) {
       }
       try {
         const outcome = await raceWithPendingDialog(tabId, checkDomCondition(tabId, spec))
-        if (outcome.interrupted) assertNoPendingDialog(tabId)
+        if (outcome.interrupted) {
+          assertNoPendingDialog(tabId)
+        }
         if (outcome.value) {
           return { matched: true, elapsedMs: Date.now() - started }
         }
@@ -218,7 +257,7 @@ export async function waitForCondition(tabId, rawWaitFor) {
         const message = error instanceof Error ? error.message : String(error)
         if (
           message.includes("invalid waitFor selector:") ||
-          message.includes("JavaScript") && message.includes("dialog is open")
+          (message.includes("JavaScript") && message.includes("dialog is open"))
         ) {
           throw error
         }

@@ -11,7 +11,9 @@ async function resolveExpr(target) {
 }
 
 export async function trySelectOption(tabId, target, desiredValue) {
-  if (!target || typeof desiredValue !== "string") return { isSelect: false }
+  if (!target || typeof desiredValue !== "string") {
+    return { isSelect: false }
+  }
   const finderExpr = await resolveExpr(target)
   const outcome = await evaluate(
     tabId,
@@ -50,7 +52,9 @@ export async function trySelectOption(tabId, target, desiredValue) {
       }
     })()`,
   )
-  if (outcome?.error) throw new Error(outcome.error)
+  if (outcome?.error) {
+    throw new Error(outcome.error)
+  }
   return outcome ?? { isSelect: false }
 }
 
@@ -64,7 +68,9 @@ export async function scrollAction(tab, params, target) {
       ? params.direction.trim().toLowerCase()
       : null
   if (direction && !VALID_DIRECTIONS.has(direction)) {
-    throw new Error(`invalid scroll direction: ${direction} (use up, down, left, right, top, or bottom)`)
+    throw new Error(
+      `invalid scroll direction: ${direction} (use up, down, left, right, top, or bottom)`,
+    )
   }
   const intoView = params?.intoView === true || (Boolean(target) && !direction)
   const amount =
@@ -132,7 +138,9 @@ export async function scrollAction(tab, params, target) {
       }
     })()`,
   )
-  if (metrics?.error) throw new Error(metrics.error)
+  if (metrics?.error) {
+    throw new Error(metrics.error)
+  }
   await delay(40)
   if (params?.waitFor && !hasPendingDialog(tabId)) {
     await waitForCondition(tabId, params.waitFor)

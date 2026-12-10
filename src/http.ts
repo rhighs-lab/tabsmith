@@ -30,7 +30,9 @@ export async function startHttpServer(
   const cleanedSessions = new Set<string>()
 
   const cleanupSessionTabs = async (sessionId: string) => {
-    if (keepTabsOnClose() || cleanedSessions.has(sessionId)) return
+    if (keepTabsOnClose() || cleanedSessions.has(sessionId)) {
+      return
+    }
     cleanedSessions.add(sessionId)
     await bestEffort(`closing tabs for session ${sessionId}`, () =>
       state.channel.request("session.close", { sessionId }, 4_000),
@@ -63,20 +65,30 @@ export async function startHttpServer(
   }
 
   const handle = async (request: Request): Promise<Response> => {
-    if (new URL(request.url).pathname !== path) return rpcError(404, "not found")
+    if (new URL(request.url).pathname !== path) {
+      return rpcError(404, "not found")
+    }
     const sessionId = request.headers.get("mcp-session-id") ?? undefined
 
     if (request.method === "POST") {
-      if (sessionId === undefined) return (await openSession()).handleRequest(request)
+      if (sessionId === undefined) {
+        return (await openSession()).handleRequest(request)
+      }
       const session = sessions.get(sessionId)
-      if (session === undefined) return rpcError(404, "unknown session")
+      if (session === undefined) {
+        return rpcError(404, "unknown session")
+      }
       return session.transport.handleRequest(request)
     }
 
     if (request.method === "GET" || request.method === "DELETE") {
-      if (sessionId === undefined) return rpcError(400, "missing mcp-session-id")
+      if (sessionId === undefined) {
+        return rpcError(400, "missing mcp-session-id")
+      }
       const session = sessions.get(sessionId)
-      if (session === undefined) return rpcError(400, "unknown mcp-session-id")
+      if (session === undefined) {
+        return rpcError(400, "unknown mcp-session-id")
+      }
       const response = await session.transport.handleRequest(request)
       if (request.method === "DELETE") {
         sessions.delete(sessionId)

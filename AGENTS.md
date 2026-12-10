@@ -11,6 +11,7 @@ git -C ~/repos/guidelines pull --ff-only
 - `general/code-style`
 - `general/engineering-practices`
 - `general/typescript`
+- `general/web/chrome-extensions`
 - `general/writing`
 - `general/workflow`
 
@@ -22,7 +23,7 @@ Where a runtime-specific rule conflicts with a general one, the stricter rule wi
 bun run check
 ```
 
-That runs Biome, the strict type check, the structural guards, and the test suite. The real-Chrome acceptance run is separate:
+That runs Biome across TS/JS/JSON, the `ast-grep` zero-comment scan, the strict type check, the structural guards, and the test suite. The real-Chrome acceptance run is separate:
 
 ```sh
 bun run e2e:chrome
@@ -44,11 +45,14 @@ Do not call a change done on a subset of the gate.
 - Every MCP tool has a CLI command. Add the tool, its command, and the `TOOL_COMMANDS` mapping in `scripts/guards.ts` in the same change.
 - The HTTP server runs under launchd via `tabsmith service`. Do not document raw background jobs (`&`, `nohup`) as the way to keep it alive.
 - Pairing is required. The extension origin is pinned. Do not add a URL-parameter bypass.
-- MCP owns stdout. Runtime logging goes to stderr; only `src/cli.ts` writes human output to stdout.
+- MCP owns stdout. Runtime logging goes to stderr; only CLI modules (`src/cli.ts`, `src/cli-commands.ts`, `src/cli-service.ts`) write human output to stdout.
 - `zod` is allowed only at the MCP SDK boundary in `src/server.ts` (`GEN-TS-001` allowlist). Do not import another schema library.
 - Keep the runtime dependency count at or below 4. Raise the ceiling in this file when it changes.
-- Keep source files at or below 600 lines and extension files at or below 600 lines.
-- Comments explain why, not what. Do not add section banners, commented-out code, or step narration. The guard caps comment lines at 80 per file and requires the security rationale comments.
+- Keep source files at or below 600 non-blank lines and extension files at or below 600 non-blank lines (`GEN-EP-019`). Never strip blank lines to dodge the ceiling (`GEN-CS-024`).
+- Zero comments in code and config files (`GEN-CS-001`), mechanically enforced by `.ast-grep/` and `scripts/guards.ts` (only `#!` shebangs are allowed). Move rationale into clear names, types, tests, docs, or commit messages.
+- No package install lifecycle scripts (`GEN-EP-025`) and 7-day minimum release age in `bunfig.toml` (`GEN-EP-026`).
+- MV3 extension invariants (`WEB-EXT-001`, `WEB-EXT-002`, `WEB-EXT-008`, `WEB-EXT-015`): `manifest_version: 3`, `background.service_worker`, declared icon assets on disk, `tabs` permission, and ephemeral tab-ownership state persisted in `chrome.storage.session`.
+- Ephemeral tabs opened by an agent session default to background (`active: false`) and auto-close when the session ends unless opened with `keepOpen: true` or `TABSMITH_KEEP_TABS=1`.
 - The extension is `Tabsmith Browser Bridge`. Do not reintroduce old product names.
 - Versions are semver, `X.Y.Z` or `X.Y.Z-rc.N`, held in `package.json`. Cut releases with `bun run release <version>` and publish them from a local machine with `bun run publish v<version>`; there is no hosted CI. Never hand-edit the version or tag directly. See `docs/development.md`.
 

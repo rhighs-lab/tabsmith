@@ -15,19 +15,25 @@ const TARGETS = [
 
 const run = (cmd: string[], cwd: string): string => {
   const res = Bun.spawnSync(cmd, { cwd, stderr: "pipe" })
-  if (res.exitCode !== 0) throw new Error(`${cmd.join(" ")}: ${res.stderr.toString().trim()}`)
+  if (res.exitCode !== 0) {
+    throw new Error(`${cmd.join(" ")}: ${res.stderr.toString().trim()}`)
+  }
   return res.stdout.toString().trim()
 }
 
 const loud = (cmd: string[], cwd: string) => {
   const res = Bun.spawnSync(cmd, { cwd, stdout: "inherit", stderr: "inherit" })
-  if (res.exitCode !== 0) throw new Error(`${cmd.join(" ")} exited with ${res.exitCode}`)
+  if (res.exitCode !== 0) {
+    throw new Error(`${cmd.join(" ")} exited with ${res.exitCode}`)
+  }
 }
 
 const notesFor = (changelog: string, version: string): string => {
   const head = `## [${version}]`
   const start = changelog.indexOf(head)
-  if (start < 0) throw new Error(`CHANGELOG.md has no ${head} section`)
+  if (start < 0) {
+    throw new Error(`CHANGELOG.md has no ${head} section`)
+  }
   const body = changelog.slice(start + head.length)
   const end = body.indexOf("\n## [")
   return body.slice(body.indexOf("\n") + 1, end < 0 ? undefined : end).trim()
@@ -44,7 +50,9 @@ const build = async (src: string, out: string, tag: string): Promise<string[]> =
       ["bun", "build", "--compile", `--target=${bunTarget}`, "src/cli.ts", "--outfile", bin],
       src,
     )
-    if (target.endsWith("apple-darwin")) run(["codesign", "--force", "--sign", "-", bin], src)
+    if (target.endsWith("apple-darwin")) {
+      run(["codesign", "--force", "--sign", "-", bin], src)
+    }
     for (const f of ["extension", "README.md", "LICENSE"]) {
       await cp(path.join(src, f), path.join(dir, f), { recursive: true })
     }
@@ -53,7 +61,9 @@ const build = async (src: string, out: string, tag: string): Promise<string[]> =
   }
   loud(["bun", "run", "pack:extension"], src)
   const zip = (await readdir(path.join(src, "dist"))).find((f) => f.endsWith(".zip"))
-  if (!zip) throw new Error("pack:extension wrote no zip")
+  if (!zip) {
+    throw new Error("pack:extension wrote no zip")
+  }
   const store = `tabsmith-browser-bridge-${tag}.zip`
   await cp(path.join(src, "dist", zip), path.join(out, store))
   assets.push(store)
@@ -63,15 +73,17 @@ const build = async (src: string, out: string, tag: string): Promise<string[]> =
 const main = async () => {
   const tag = process.argv[2] ?? ""
   const version = tag.replace(/^v/, "")
-  if (!tag.startsWith("v") || !SEMVER.test(version))
+  if (!tag.startsWith("v") || !SEMVER.test(version)) {
     throw new Error("usage: bun run publish vX.Y.Z[-rc.N]")
+  }
   run(["git", "rev-parse", "--verify", `refs/tags/${tag}`], root)
   if (
     run(["gh", "release", "list", "--json", "tagName", "--jq", ".[].tagName"], root)
       .split("\n")
       .includes(tag)
-  )
+  ) {
     throw new Error(`release ${tag} already exists`)
+  }
 
   const tmp = await mkdtemp(path.join(os.tmpdir(), "tabsmith-publish-"))
   const src = path.join(tmp, "src")
@@ -81,7 +93,9 @@ const main = async () => {
     const pkg: { version?: string } = JSON.parse(
       await readFile(path.join(src, "package.json"), "utf8"),
     )
-    if (pkg.version !== version) throw new Error(`${tag} has package.json version ${pkg.version}`)
+    if (pkg.version !== version) {
+      throw new Error(`${tag} has package.json version ${pkg.version}`)
+    }
     loud(["bun", "install", "--frozen-lockfile"], src)
     loud(["bun", "run", "check"], src)
     await mkdir(out)

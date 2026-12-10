@@ -10,7 +10,9 @@ const dirs: string[] = []
 
 afterEach(async () => {
   delete process.env.TABSMITH_UPLOAD_DIRS
-  for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs.splice(0)) {
+    await rm(dir, { recursive: true, force: true })
+  }
 })
 
 const makeChannel = (

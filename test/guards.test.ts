@@ -49,12 +49,15 @@ const base = (): Map<string, string> =>
     ["src/cli.ts", "console.log('x')\n"],
     [
       "src/server.ts",
-      `import { z } from "zod"\nconsole.error("x")\n// MCP owns stdout; every runtime log goes to stderr.\n${tools.map((name) => `server.registerTool("${name}"`).join("\n")}`,
+      `import { z } from "zod"\nconsole.error("x")\n${tools.map((name) => `server.registerTool("${name}"`).join("\n")}`,
     ],
     [
       "extension/manifest.json",
       JSON.stringify({
+        manifest_version: 3,
         name: "Tabsmith Browser Bridge",
+        permissions: ["tabs"],
+        background: { service_worker: "background.js", type: "module" },
         icons: {
           "16": "icons/icon-16.png",
           "32": "icons/icon-32.png",
@@ -63,6 +66,10 @@ const base = (): Map<string, string> =>
         },
       }),
     ],
+    ["extension/icons/icon-16.png", ""],
+    ["extension/icons/icon-32.png", ""],
+    ["extension/icons/icon-48.png", ""],
+    ["extension/icons/icon-128.png", ""],
     ["extension/background.js", "const name = 'tabsmith'\n"],
   ])
 
@@ -98,18 +105,24 @@ describe("guards", () => {
     )
   })
 
-  test("comments are earned and bounded", () => {
+  test("comments are refused (GEN-CS-001)", () => {
     expect(checkComments(base()).ok).toBe(true)
-    expect(checkComments(withFile("src/tools.ts", "// const x = 1")).ok).toBe(false)
-    expect(checkComments(withFile("src/tools.ts", "// ---------- helpers ----------")).ok).toBe(
-      false,
-    )
+    expect(checkComments(withFile("src/tools.ts", "// explanation")).ok).toBe(false)
+    expect(checkComments(withFile("extension/background.js", "/* block */")).ok).toBe(false)
   })
 
-  test("ceilings fail a file over the line limit", () => {
+  test("ceilings fail a file over the non-blank line limit or with lifecycle scripts", () => {
     const long = `${"x\n".repeat(MAX_SOURCE_LINES + 1)}`
+    const withBlankPadding = `${"x\n\n".repeat(MAX_SOURCE_LINES)}`
     expect(checkCeilings(base(), ["a", "b"]).ok).toBe(true)
+    expect(checkCeilings(withFile("src/tools.ts", withBlankPadding), ["a", "b"]).ok).toBe(true)
     expect(checkCeilings(withFile("src/tools.ts", long), ["a", "b"]).ok).toBe(false)
+    expect(
+      checkCeilings(
+        withFile("package.json", JSON.stringify({ scripts: { postinstall: "echo bad" } })),
+        ["a"],
+      ).ok,
+    ).toBe(false)
   })
 
   test("tool surface needs the full unique set", () => {
@@ -133,13 +146,16 @@ describe("guards", () => {
     ).toBe(false)
   })
 
-  test("brand requires the Tabsmith manifest and icons", () => {
+  test("brand requires MV3, Tabsmith manifest, tabs permission, and icons", () => {
     expect(checkBrand(base()).ok).toBe(true)
     const files = base()
     const manifest = JSON.parse(files.get("extension/manifest.json") ?? "{}")
     manifest.name = "Old Name"
     files.set("extension/manifest.json", JSON.stringify(manifest))
     expect(checkBrand(files).ok).toBe(false)
+    const missingIcon = base()
+    missingIcon.delete("extension/icons/icon-16.png")
+    expect(checkBrand(missingIcon).ok).toBe(false)
   })
 
   test("version keeps package.json and the manifest in step", () => {

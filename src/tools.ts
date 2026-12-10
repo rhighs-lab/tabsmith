@@ -47,8 +47,12 @@ export type WaitForInput =
     }
 
 export const requestTimeoutFor = (waitFor?: WaitForInput): number | undefined => {
-  if (waitFor === undefined) return undefined
-  if (typeof waitFor === "string") return 20_000
+  if (waitFor === undefined) {
+    return undefined
+  }
+  if (typeof waitFor === "string") {
+    return 20_000
+  }
   const wait = waitFor.timeoutMs ?? 8_000
   return Math.min(120_000, Math.max(15_000, wait + 10_000))
 }
@@ -94,7 +98,9 @@ export const status = async (state: ToolState): Promise<ToolResult> => {
     const loadedVersion = value.extension?.versionName ?? value.extension?.version
     const stale = value.connected && isStaleExtension(value.extension, diskVersion)
     const lines: string[] = []
-    if (value.mode === "owner") lines.push(`bridge: listening on 127.0.0.1:${value.port}`)
+    if (value.mode === "owner") {
+      lines.push(`bridge: listening on 127.0.0.1:${value.port}`)
+    }
     if (value.mode === "proxy") {
       const owner = value.owner ? ` (pid ${value.owner.pid})` : ""
       lines.push(`bridge: shared instance on 127.0.0.1:${value.port}${owner}`)
@@ -103,10 +109,14 @@ export const status = async (state: ToolState): Promise<ToolResult> => {
       lines.push(`bridge: unavailable — ${value.error ?? "no bridge owner"}`)
       lines.push("hint: start the service with tabsmith service start (or tabsmith mcp)")
     }
-    if (value.mode !== "unavailable" && value.error) lines.push(`error: ${value.error}`)
+    if (value.mode !== "unavailable" && value.error) {
+      lines.push(`error: ${value.error}`)
+    }
     lines.push(`extension: ${value.connected ? "connected" : "not connected"}`)
     lines.push(`paired: ${value.paired ? "yes" : "no"}`)
-    if (loadedVersion) lines.push(`extension loaded version: ${loadedVersion}`)
+    if (loadedVersion) {
+      lines.push(`extension loaded version: ${loadedVersion}`)
+    }
     lines.push(`extension disk version: ${diskVersion}`)
     if (stale) {
       lines.push(
@@ -119,7 +129,9 @@ export const status = async (state: ToolState): Promise<ToolResult> => {
       lines.push("hint: check Chrome is open and click Reconnect in Tabsmith Browser Bridge")
     }
     const recent = value.events.slice(-6)
-    if (recent.length > 0) lines.push("", "recent activity:", ...recent)
+    if (recent.length > 0) {
+      lines.push("", "recent activity:", ...recent)
+    }
     return ok(lines.join("\n"), {
       mode: value.mode,
       port: value.port,
@@ -151,7 +163,9 @@ export const pair = async (state: ToolState): Promise<ToolResult> => {
       "",
       "Open the Tabsmith Browser Bridge extension in Chrome, paste the code, and click Pair.",
     ]
-    if (value.connected) lines.push("An extension is already connected; pairing will replace it.")
+    if (value.connected) {
+      lines.push("An extension is already connected; pairing will replace it.")
+    }
     return ok(lines.join("\n"), { code: result.code, expiresAt: result.expiresAt })
   } catch (error) {
     return fail(`Cannot pair: ${describe(error)}`, error)
@@ -161,7 +175,9 @@ export const pair = async (state: ToolState): Promise<ToolResult> => {
 export const tabs = async (state: ToolState): Promise<ToolResult> => {
   try {
     const list = await state.channel.request<TabSummary[]>("tabs.list", sessionField(state))
-    if (list.length === 0) return ok("No open tabs.", { tabs: [] })
+    if (list.length === 0) {
+      return ok("No open tabs.", { tabs: [] })
+    }
     const lines = list.map((tab) => {
       const mark = tab.active ? "*" : " "
       const group = tab.groupId !== undefined && tab.groupId !== -1 ? ` {group:${tab.groupId}}` : ""
@@ -321,8 +337,12 @@ export const key = async (
     const lines = [
       `Pressed ${result.key ?? input.key}${repeatSuffix} on tab [${result.tabId ?? "?"}]`,
     ]
-    if (result.urlChanged) lines.push(`url changed: ${result.url ?? ""}`)
-    if (result.dialog) lines.push(formatDialogLine(result.dialog))
+    if (result.urlChanged) {
+      lines.push(`url changed: ${result.url ?? ""}`)
+    }
+    if (result.dialog) {
+      lines.push(formatDialogLine(result.dialog))
+    }
     return {
       content: buildObservedContent(lines.join("\n"), result.observation),
       metadata: { result },
@@ -429,7 +449,9 @@ export const navigate = async (
       ? `Navigated (${actionLabel}) tab [${result.tabId ?? "?"}] -> ${result.url ?? "?"}${suffix}`
       : `Navigated tab [${result.tabId ?? "?"}] to ${result.url ?? url ?? "?"}${suffix}`
     const lines = [summary]
-    if (result.dialog) lines.push(formatDialogLine(result.dialog))
+    if (result.dialog) {
+      lines.push(formatDialogLine(result.dialog))
+    }
     return {
       content: buildObservedContent(lines.join("\n"), result.observation),
       metadata: { result },
@@ -468,10 +490,11 @@ export const copy = async (
 ): Promise<ToolResult> => {
   try {
     const trimmed = input.out.trim()
-    if (!trimmed)
+    if (!trimmed) {
       return ok("Cannot copy value: destination file path is required.", {
         error: "destination file path is required",
       })
+    }
     const fetched = await copyRaw(state, {
       tabId: input.tabId,
       ref: input.ref,

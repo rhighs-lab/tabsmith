@@ -63,9 +63,13 @@ export const parseArgs = (argv: readonly string[]): ParsedArgs => {
 
 export const numberFlag = (flags: ParsedArgs["flags"], name: string): number | undefined => {
   const raw = flags[name]
-  if (raw === undefined || raw === true) return undefined
+  if (raw === undefined || raw === true) {
+    return undefined
+  }
   const value = Number(raw)
-  if (!Number.isInteger(value)) throw new Error(`--${name} must be an integer`)
+  if (!Number.isInteger(value)) {
+    throw new Error(`--${name} must be an integer`)
+  }
   return value
 }
 
@@ -76,14 +80,18 @@ export const stringFlag = (flags: ParsedArgs["flags"], name: string): string | u
 
 export const numberListFlag = (flags: ParsedArgs["flags"], name: string): number[] | undefined => {
   const raw = stringFlag(flags, name)
-  if (raw === undefined) return undefined
+  if (raw === undefined) {
+    return undefined
+  }
   const values = raw
     .split(",")
     .map((part) => part.trim())
     .filter((part) => part.length > 0)
     .map((part) => {
       const n = Number(part)
-      if (!Number.isInteger(n)) throw new Error(`--${name} must be comma-separated integers`)
+      if (!Number.isInteger(n)) {
+        throw new Error(`--${name} must be comma-separated integers`)
+      }
       return n
     })
   return values.length > 0 ? values : undefined
@@ -94,45 +102,71 @@ export const waitForFlags = (flags: ParsedArgs["flags"]): WaitForInput | undefin
   const text = stringFlag(flags, "wait-text")
   const url = stringFlag(flags, "wait-url")
   const timeoutMs = numberFlag(flags, "wait-timeout")
-  if (selector === undefined && text === undefined && url === undefined) return undefined
+  if (selector === undefined && text === undefined && url === undefined) {
+    return undefined
+  }
   return { selector, text, url, timeoutMs }
 }
 
 export const cursorFlag = (flags: ParsedArgs["flags"]): boolean | undefined => {
-  if (flags["no-cursor"] === true) return false
+  if (flags["no-cursor"] === true) {
+    return false
+  }
   const raw = flags.cursor
-  if (raw === undefined) return undefined
-  if (raw === true) return true
+  if (raw === undefined) {
+    return undefined
+  }
+  if (raw === true) {
+    return true
+  }
   const normalized = raw.trim().toLowerCase()
-  if (normalized === "false" || normalized === "0" || normalized === "off") return false
-  if (normalized === "true" || normalized === "1" || normalized === "on") return true
+  if (normalized === "false" || normalized === "0" || normalized === "off") {
+    return false
+  }
+  if (normalized === "true" || normalized === "1" || normalized === "on") {
+    return true
+  }
   throw new Error("--cursor must be true or false")
 }
 
 export const observeFlag = (flags: ParsedArgs["flags"]): ObserveMode | undefined => {
   const raw = stringFlag(flags, "observe")
-  if (raw === undefined) return undefined
-  if (raw === "none" || raw === "snapshot" || raw === "text" || raw === "screenshot") return raw
+  if (raw === undefined) {
+    return undefined
+  }
+  if (raw === "none" || raw === "snapshot" || raw === "text" || raw === "screenshot") {
+    return raw
+  }
   throw new Error("--observe must be none, snapshot, text, or screenshot")
 }
 
 export const dialogFlag = (flags: ParsedArgs["flags"]): DialogActionInput | undefined => {
   const raw = stringFlag(flags, "dialog")
-  if (raw === undefined) return undefined
-  if (raw === "accept" || raw === "dismiss") return raw
+  if (raw === undefined) {
+    return undefined
+  }
+  if (raw === "accept" || raw === "dismiss") {
+    return raw
+  }
   throw new Error("--dialog must be accept or dismiss")
 }
 
 export const dialogPolicyFlag = (flags: ParsedArgs["flags"]): DialogPolicyInput | undefined => {
   const raw = stringFlag(flags, "policy")
-  if (raw === undefined) return undefined
-  if (raw === "accept" || raw === "dismiss" || raw === "none") return raw
+  if (raw === undefined) {
+    return undefined
+  }
+  if (raw === "accept" || raw === "dismiss" || raw === "none") {
+    return raw
+  }
   throw new Error("--policy must be accept, dismiss, or none")
 }
 
 export const consoleLevelFlag = (flags: ParsedArgs["flags"]): ConsoleLevelInput | undefined => {
   const raw = stringFlag(flags, "level")
-  if (raw === undefined) return undefined
+  if (raw === undefined) {
+    return undefined
+  }
   if (
     raw === "all" ||
     raw === "error" ||
@@ -151,7 +185,9 @@ export const scrollDirectionFlag = (
   positional?: string,
 ): ScrollDirectionInput | undefined => {
   const raw = stringFlag(flags, "direction") ?? positional
-  if (raw === undefined) return undefined
+  if (raw === undefined) {
+    return undefined
+  }
   if (
     raw === "up" ||
     raw === "down" ||

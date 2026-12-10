@@ -45,7 +45,9 @@ export async function startStdio(): Promise<void> {
 
   let closing = false
   const shutdown = async () => {
-    if (closing) return
+    if (closing) {
+      return
+    }
     closing = true
     if (!keepTabsOnClose()) {
       await bestEffort("closing stdio session tabs", () =>

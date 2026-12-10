@@ -1,4 +1,10 @@
-import { copyElementValue, extractTarget, keyAction, pointerAction, uploadAction } from "./actions.js"
+import {
+  copyElementValue,
+  extractTarget,
+  keyAction,
+  pointerAction,
+  uploadAction,
+} from "./actions.js"
 import { runBatch, runFill } from "./batch.js"
 import {
   attached,
@@ -48,11 +54,20 @@ let reconnectDelay = 150
 let reconnectTimer = null
 let connecting = false
 let paused = false
-let status = { phase: "idle", paired: false, connected: false, error: null, bridgePort: DEFAULT_PORT }
+let status = {
+  phase: "idle",
+  paired: false,
+  connected: false,
+  error: null,
+  bridgePort: DEFAULT_PORT,
+}
 
 async function settings() {
   const stored = await chrome.storage.local.get(["port", "token"])
-  const port = typeof stored.port === "number" && stored.port > 0 && stored.port < 65536 ? stored.port : DEFAULT_PORT
+  const port =
+    typeof stored.port === "number" && stored.port > 0 && stored.port < 65536
+      ? stored.port
+      : DEFAULT_PORT
   const token = typeof stored.token === "string" && stored.token.length > 0 ? stored.token : null
   return { port, token }
 }
@@ -88,9 +103,18 @@ function clearReconnectTimer() {
 }
 
 async function connect() {
-  if (paused) return
-  if (connecting) return
-  if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) return
+  if (paused) {
+    return
+  }
+  if (connecting) {
+    return
+  }
+  if (
+    socket &&
+    (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)
+  ) {
+    return
+  }
   connecting = true
   try {
     await openSocket()
@@ -124,7 +148,9 @@ async function openSocket() {
       send({ t: "pair", code })
       return
     }
-    if (token) send({ t: "auth", token })
+    if (token) {
+      send({ t: "auth", token })
+    }
   }
 
   ws.onmessage = async (event) => {
@@ -157,14 +183,24 @@ async function openSocket() {
         publish({ phase: "unpaired", paired: false, error: "pairing denied" })
         return
       case "auth-fail":
-        publish({ phase: "error", connected: false, paired: false, error: message.reason ?? "authentication failed" })
+        publish({
+          phase: "error",
+          connected: false,
+          paired: false,
+          error: message.reason ?? "authentication failed",
+        })
         return
       case "req": {
         try {
           const result = await handleRequest(message.method, message.params)
           send({ t: "res", id: message.id, ok: true, result })
         } catch (error) {
-          send({ t: "res", id: message.id, ok: false, error: error instanceof Error ? error.message : String(error) })
+          send({
+            t: "res",
+            id: message.id,
+            ok: false,
+            error: error instanceof Error ? error.message : String(error),
+          })
         }
         return
       }
@@ -174,7 +210,9 @@ async function openSocket() {
   }
 
   ws.onclose = () => {
-    if (socket !== ws) return
+    if (socket !== ws) {
+      return
+    }
     socket = null
     if (paused) {
       publish({ connected: false, phase: "disconnected" })
@@ -185,7 +223,9 @@ async function openSocket() {
   }
 
   ws.onerror = () => {
-    if (socket !== ws) return
+    if (socket !== ws) {
+      return
+    }
     publish({ error: "bridge unreachable — is tabsmith running?" })
   }
 }
@@ -202,7 +242,9 @@ function scheduleReconnect(overrideMs) {
 
 async function pair(code) {
   const trimmed = String(code ?? "").trim()
-  if (!trimmed) throw new Error("pairing code is required")
+  if (!trimmed) {
+    throw new Error("pairing code is required")
+  }
   if (socket && socket.readyState === WebSocket.OPEN) {
     send({ t: "pair", code: trimmed })
     return
@@ -214,7 +256,9 @@ async function pair(code) {
 async function waitForOpen(timeoutMs = 5_000) {
   const started = Date.now()
   while (Date.now() - started < timeoutMs) {
-    if (socket && socket.readyState === WebSocket.OPEN) return
+    if (socket && socket.readyState === WebSocket.OPEN) {
+      return
+    }
     await delay(100)
   }
   throw new Error("bridge did not open")
@@ -259,7 +303,9 @@ async function navigateTab(tab, params) {
         sameDoc || (tab.url === url && url === "about:blank") ? null : waitForNextComplete(tab.id)
       await chrome.tabs.update(tab.id, { url })
     }
-    const loadedOutcome = waitComplete ? await raceWithPendingDialog(tab.id, waitComplete) : { interrupted: false, value: true }
+    const loadedOutcome = waitComplete
+      ? await raceWithPendingDialog(tab.id, waitComplete)
+      : { interrupted: false, value: true }
     if (loadedOutcome.interrupted || hasPendingDialog(tab.id)) {
       const dialog = currentDialogOutcome(tab.id)
       const updated = await chrome.tabs.get(tab.id).catch(() => tab)
@@ -275,9 +321,13 @@ async function navigateTab(tab, params) {
     const loaded = Boolean(loadedOutcome.value)
     await ensureAttached(tab.id)
     const settled = await settlePage(tab.id, { maxWaitMs: 2500 })
-    if (params?.waitFor && !hasPendingDialog(tab.id)) await waitForCondition(tab.id, params.waitFor)
+    if (params?.waitFor && !hasPendingDialog(tab.id)) {
+      await waitForCondition(tab.id, params.waitFor)
+    }
     const dialog = currentDialogOutcome(tab.id)
-    const observation = dialog?.pending ? undefined : await observeTab(tab.id, params?.observe, { settle: false })
+    const observation = dialog?.pending
+      ? undefined
+      : await observeTab(tab.id, params?.observe, { settle: false })
     const updated = await chrome.tabs.get(tab.id).catch(() => tab)
     return {
       tabId: tab.id,
@@ -295,8 +345,12 @@ async function snapshotOne(tabId, params) {
   await waitForLoad(tabId)
   await ensureAttached(tabId)
   assertNoPendingDialog(tabId)
-  if (params?.settle !== false) await settlePage(tabId, { maxWaitMs: 1500 })
-  if (params?.waitFor) await waitForCondition(tabId, params.waitFor)
+  if (params?.settle !== false) {
+    await settlePage(tabId, { maxWaitMs: 1500 })
+  }
+  if (params?.waitFor) {
+    await waitForCondition(tabId, params.waitFor)
+  }
   return captureSnapshot(tabId, params ?? {})
 }
 
@@ -304,8 +358,12 @@ async function textOne(tabId, params) {
   await waitForLoad(tabId)
   await ensureAttached(tabId)
   assertNoPendingDialog(tabId)
-  if (params?.settle !== false) await settlePage(tabId, { maxWaitMs: 1500 })
-  if (params?.waitFor) await waitForCondition(tabId, params.waitFor)
+  if (params?.settle !== false) {
+    await settlePage(tabId, { maxWaitMs: 1500 })
+  }
+  if (params?.waitFor) {
+    await waitForCondition(tabId, params.waitFor)
+  }
   return captureText(tabId, { selector: params?.selector, maxChars: params?.maxChars })
 }
 
@@ -313,8 +371,12 @@ async function screenshotOne(tabId, params) {
   await waitForLoad(tabId)
   await ensureAttached(tabId)
   assertNoPendingDialog(tabId)
-  if (params?.settle !== false) await settlePage(tabId, { maxWaitMs: 1500 })
-  if (params?.waitFor) await waitForCondition(tabId, params.waitFor)
+  if (params?.settle !== false) {
+    await settlePage(tabId, { maxWaitMs: 1500 })
+  }
+  if (params?.waitFor) {
+    await waitForCondition(tabId, params.waitFor)
+  }
   return captureScreenshot(tabId, { annotate: params?.annotate === true })
 }
 
@@ -356,10 +418,13 @@ async function withResolvedTab(params, fn) {
 async function handleRequest(method, params) {
   switch (method) {
     case "status":
-      if (typeof params?.idleDetachMs === "number") setIdleDetachMs(params.idleDetachMs)
+      if (typeof params?.idleDetachMs === "number") {
+        setIdleDetachMs(params.idleDetachMs)
+      }
       return {
         version: chrome.runtime.getManifest().version,
-        versionName: chrome.runtime.getManifest().version_name ?? chrome.runtime.getManifest().version,
+        versionName:
+          chrome.runtime.getManifest().version_name ?? chrome.runtime.getManifest().version,
         browser: navigator.userAgent,
         port: status.bridgePort,
         attached: [...attached],
@@ -455,29 +520,45 @@ async function handleRequest(method, params) {
 
 chrome.alarms.create(RECONNECT_ALARM, { periodInMinutes: 0.5 })
 chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === RECONNECT_ALARM) void connect()
+  if (alarm.name === RECONNECT_ALARM) {
+    void connect()
+  }
 })
 chrome.runtime.onStartup.addListener(() => void connect())
 chrome.runtime.onInstalled.addListener(() => void connect())
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-  if (!message || typeof message !== "object") return false
+  if (!message || typeof message !== "object") {
+    return false
+  }
   switch (message.type) {
     case "status":
-      if (!socket) void connect()
+      if (!socket) {
+        void connect()
+      }
       sendResponse(status)
       return false
     case "pair":
       paused = false
       pair(message.code)
         .then(() => sendResponse({ ok: true, status }))
-        .catch((error) => sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) }))
+        .catch((error) =>
+          sendResponse({
+            ok: false,
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        )
       return true
     case "pair-request":
       paused = false
       requestApproval()
         .then(() => sendResponse({ ok: true, status }))
-        .catch((error) => sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) }))
+        .catch((error) =>
+          sendResponse({
+            ok: false,
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        )
       return true
     case "reconnect":
       paused = false

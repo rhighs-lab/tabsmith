@@ -49,11 +49,17 @@ export const isStaleExtension = (
   extension: ExtensionInfo | undefined,
   diskVersion?: string,
 ): boolean => {
-  if (extension === undefined) return false
-  if (EXTENSION_CAPABILITIES.some((cap) => !extension.capabilities?.includes(cap))) return true
+  if (extension === undefined) {
+    return false
+  }
+  if (EXTENSION_CAPABILITIES.some((cap) => !extension.capabilities?.includes(cap))) {
+    return true
+  }
   if (diskVersion !== undefined) {
     const loaded = extension.versionName ?? extension.version
-    if (loaded !== undefined && loaded !== diskVersion) return true
+    if (loaded !== undefined && loaded !== diskVersion) {
+      return true
+    }
   }
   return false
 }
@@ -61,10 +67,18 @@ export const isStaleExtension = (
 export const STALE_FAILURE = /unknown method|before initialization/
 
 export const requiredCapability = (method: string, params: unknown): string | undefined => {
-  if (method === "page.text") return "page.text"
-  if (method === "page.navigate") return "page.navigate"
-  if (method === "page.screenshot") return "page.screenshot"
-  if (method !== "page.pointer" || !params || typeof params !== "object") return
+  if (method === "page.text") {
+    return "page.text"
+  }
+  if (method === "page.navigate") {
+    return "page.navigate"
+  }
+  if (method === "page.screenshot") {
+    return "page.screenshot"
+  }
+  if (method !== "page.pointer" || !params || typeof params !== "object") {
+    return
+  }
   if (
     "x" in params &&
     typeof params.x === "number" &&
@@ -73,8 +87,12 @@ export const requiredCapability = (method: string, params: unknown): string | un
   ) {
     return
   }
-  if ("ref" in params && typeof params.ref === "string") return
-  if ("selector" in params && typeof params.selector === "string") return "page.pointer.selector"
+  if ("ref" in params && typeof params.ref === "string") {
+    return
+  }
+  if ("selector" in params && typeof params.selector === "string") {
+    return "page.pointer.selector"
+  }
 }
 
 export const staleExtensionError = (

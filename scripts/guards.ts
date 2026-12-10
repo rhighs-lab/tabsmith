@@ -13,7 +13,12 @@ const result = (errors: string[]): GuardResult => ({ ok: errors.length === 0, er
 export const MAX_SOURCE_LINES = 600
 export const MAX_EXTENSION_LINES = 600
 export const MAX_RUNTIME_DEPENDENCIES = 4
-export const MAX_COMMENT_LINES = 80
+export const MAX_COMMENT_LINES = 0
+
+const CLI_STDOUT_FILES = new Set(["src/cli.ts", "src/cli-commands.ts", "src/cli-service.ts"])
+
+const countNonBlankLines = (content: string): number =>
+  content.split("\n").filter((line) => line.trim().length > 0).length
 
 const entries = (files: Files, predicate: (file: string) => boolean) =>
   [...files.entries()].filter(([file]) => predicate(file))
@@ -32,14 +37,16 @@ export function checkLoopback(files: Files): GuardResult {
     }
   }
   for (const [file, content] of entries(files, (file) => file.startsWith("src/"))) {
-    if (content.includes("0.0.0.0")) errors.push(`${file} must not bind or reference 0.0.0.0`)
+    if (content.includes("0.0.0.0")) {
+      errors.push(`${file} must not bind or reference 0.0.0.0`)
+    }
   }
   return result(errors)
 }
 
 export function checkStdout(files: Files): GuardResult {
   const errors: string[] = []
-  const silent = [
+  const required = [
     "src/bridge.ts",
     "src/channel.ts",
     "src/config.ts",
@@ -48,10 +55,13 @@ export function checkStdout(files: Files): GuardResult {
     "src/storage.ts",
     "src/tools.ts",
   ]
-  for (const file of silent) {
-    const content = files.get(file)
-    if (content === undefined) {
+  for (const file of required) {
+    if (!files.has(file)) {
       errors.push(`${file} is missing`)
+    }
+  }
+  for (const [file, content] of entries(files, (file) => file.startsWith("src/"))) {
+    if (CLI_STDOUT_FILES.has(file)) {
       continue
     }
     if (content.includes("console.log(")) {
@@ -74,8 +84,12 @@ export function checkZodBoundary(files: Files): GuardResult {
     for (const library of schemaLibraries) {
       const imported =
         content.includes(`from "${library}"`) || content.includes(`from '${library}'`)
-      if (!imported) continue
-      if (library === "zod" && file === "src/server.ts") continue
+      if (!imported) {
+        continue
+      }
+      if (library === "zod" && file === "src/server.ts") {
+        continue
+      }
       errors.push(
         `${file} may not import ${library}; zod is allowlisted only at the MCP SDK boundary`,
       )
@@ -98,9 +112,13 @@ export function checkUnsafePatterns(files: Files): GuardResult {
     [/catch\s*\{\s*\}/, "empty catch"],
   ]
   for (const [file, content] of entries(files, (file) => /^(src|scripts|test)\//.test(file))) {
-    if (file === "scripts/guards.ts" || file === "test/guards.test.ts") continue
+    if (file === "scripts/guards.ts" || file === "test/guards.test.ts") {
+      continue
+    }
     for (const [pattern, label] of banned) {
-      if (pattern.test(content)) errors.push(`${file} contains a banned ${label}`)
+      if (pattern.test(content)) {
+        errors.push(`${file} contains a banned ${label}`)
+      }
     }
   }
   return result(errors)
@@ -108,34 +126,34 @@ export function checkUnsafePatterns(files: Files): GuardResult {
 
 export function checkComments(files: Files): GuardResult {
   const errors: string[] = []
-  for (const [file, content] of entries(files, (file) => /^(src|scripts)\//.test(file))) {
+  for (const [file, content] of entries(files, (file) =>
+    /^(src|scripts|script|test|extension)\/.*\.(ts|js|mjs)$/.test(file),
+  )) {
     let commentLines = 0
     let inBlock = false
     for (const line of content.split("\n")) {
       if (inBlock) {
         commentLines += 1
-        if (line.includes("*/")) inBlock = false
+        if (line.includes("*/")) {
+          inBlock = false
+        }
         continue
       }
       if (/^\s*\/\*/.test(line)) {
         commentLines += 1
-        if (!line.includes("*/")) inBlock = true
+        if (!line.includes("*/")) {
+          inBlock = true
+        }
         continue
       }
       if (/^\s*\/\//.test(line)) {
         commentLines += 1
-        if (/^\s*\/\/\s*[-=]{3,}/.test(line)) errors.push(`${file} uses a section banner comment`)
-        if (
-          /^\s*\/\/\s*(const|let|var|function|class|import|export|return|if|for|while|await)\b/.test(
-            line,
-          )
-        ) {
-          errors.push(`${file} contains commented-out code`)
-        }
       }
     }
     if (commentLines > MAX_COMMENT_LINES) {
-      errors.push(`${file}: ${commentLines} comment lines exceeds the ${MAX_COMMENT_LINES} ceiling`)
+      errors.push(
+        `${file}: ${commentLines} comment line(s) exceeds the ${MAX_COMMENT_LINES} ceiling (GEN-CS-001)`,
+      )
     }
   }
   if (!files.get("src/bridge.ts")?.includes("timingSafeEqual")) {
@@ -153,24 +171,36 @@ export function checkCeilings(files: Files, dependencies: readonly string[]): Gu
     files,
     (file) => file.startsWith("src/") || file.startsWith("scripts/"),
   )) {
-    const lines = content.split("\n").length
+    const lines = countNonBlankLines(content)
     if (lines > MAX_SOURCE_LINES) {
-      errors.push(`${file}: ${lines} lines exceeds the ${MAX_SOURCE_LINES}-line ceiling`)
+      errors.push(`${file}: ${lines} non-blank lines exceeds the ${MAX_SOURCE_LINES}-line ceiling`)
     }
   }
   for (const [file, content] of entries(
     files,
     (file) => file.startsWith("extension/") && file.endsWith(".js"),
   )) {
-    const lines = content.split("\n").length
+    const lines = countNonBlankLines(content)
     if (lines > MAX_EXTENSION_LINES) {
-      errors.push(`${file}: ${lines} lines exceeds the ${MAX_EXTENSION_LINES}-line ceiling`)
+      errors.push(
+        `${file}: ${lines} non-blank lines exceeds the ${MAX_EXTENSION_LINES}-line ceiling`,
+      )
     }
   }
   if (dependencies.length > MAX_RUNTIME_DEPENDENCIES) {
     errors.push(
       `${dependencies.length} runtime dependencies exceeds the ${MAX_RUNTIME_DEPENDENCIES} ceiling`,
     )
+  }
+  const pkg = parseJson(files.get("package.json"))
+  const scripts =
+    pkg && typeof pkg.scripts === "object" && pkg.scripts !== null ? pkg.scripts : null
+  if (scripts) {
+    for (const hook of ["preinstall", "install", "postinstall"]) {
+      if (hook in scripts) {
+        errors.push(`package.json must not declare a ${hook} lifecycle script (GEN-EP-025)`)
+      }
+    }
   }
   if (!files.get("src/storage.ts")?.includes("0o600")) {
     errors.push("src/storage.ts must write state with mode 0o600")
@@ -181,17 +211,25 @@ export function checkCeilings(files: Files, dependencies: readonly string[]): Gu
 export function checkToolSurface(files: Files): GuardResult {
   const errors: string[] = []
   const server = files.get("src/server.ts")
-  if (!server) return result(["src/server.ts is missing"])
+  if (!server) {
+    return result(["src/server.ts is missing"])
+  }
   const names = [...server.matchAll(/registerTool\(\s*"([^"]+)"/g)].map((match) => match[1] ?? "")
-  if (names.length < 10) errors.push(`expected at least 10 MCP tools, found ${names.length}`)
-  if (new Set(names).size !== names.length) errors.push("MCP tool names must be unique")
+  if (names.length < 10) {
+    errors.push(`expected at least 10 MCP tools, found ${names.length}`)
+  }
+  if (new Set(names).size !== names.length) {
+    errors.push("MCP tool names must be unique")
+  }
   for (const required of [
     "browser_status",
     "browser_pair",
     "browser_snapshot",
     "browser_screenshot",
   ]) {
-    if (!names.includes(required)) errors.push(`missing MCP tool ${required}`)
+    if (!names.includes(required)) {
+      errors.push(`missing MCP tool ${required}`)
+    }
   }
   return result(errors)
 }
@@ -223,22 +261,26 @@ export function checkSurfaceParity(files: Files): GuardResult {
   const errors: string[] = []
   const server = files.get("src/server.ts")
   const cli = files.get("src/cli.ts")
-  if (server === undefined || cli === undefined)
+  if (server === undefined || cli === undefined) {
     return result(["src/server.ts and src/cli.ts are required for surface parity"])
+  }
 
   const tools = [...server.matchAll(/registerTool\(\s*"([^"]+)"/g)].map((match) => match[1] ?? "")
   const commands = new Set([...cli.matchAll(/case "([^"]+)":/g)].map((match) => match[1] ?? ""))
 
   for (const tool of tools) {
     const command = TOOL_COMMANDS[tool]
-    if (command === undefined) errors.push(`MCP tool ${tool} has no CLI command mapping`)
-    else if (!commands.has(command))
+    if (command === undefined) {
+      errors.push(`MCP tool ${tool} has no CLI command mapping`)
+    } else if (!commands.has(command)) {
       errors.push(`MCP tool ${tool} needs a CLI "case "${command}":"`)
+    }
   }
 
   for (const [tool, command] of Object.entries(TOOL_COMMANDS)) {
-    if (!tools.includes(tool))
+    if (!tools.includes(tool)) {
       errors.push(`CLI command "${command}" maps to missing MCP tool ${tool}`)
+    }
   }
 
   return result(errors)
@@ -247,26 +289,50 @@ export function checkSurfaceParity(files: Files): GuardResult {
 export function checkBrand(files: Files): GuardResult {
   const errors: string[] = []
   const manifestText = files.get("extension/manifest.json")
-  if (!manifestText) return result(["extension/manifest.json is missing"])
-  let manifest: { name?: string; icons?: Record<string, string> }
+  if (!manifestText) {
+    return result(["extension/manifest.json is missing"])
+  }
+  let manifest: {
+    manifest_version?: number
+    name?: string
+    icons?: Record<string, string>
+    permissions?: string[]
+    background?: { service_worker?: string; scripts?: string[] }
+  }
   try {
-    manifest = JSON.parse(manifestText) as { name?: string; icons?: Record<string, string> }
+    manifest = JSON.parse(manifestText) as typeof manifest
   } catch {
     return result(["extension/manifest.json is not valid JSON"])
+  }
+  if (manifest.manifest_version !== 3) {
+    errors.push("extension manifest must use manifest_version 3 (WEB-EXT-001)")
+  }
+  if (!manifest.background?.service_worker || manifest.background.scripts) {
+    errors.push(
+      "extension manifest must declare background.service_worker without scripts (WEB-EXT-001)",
+    )
+  }
+  if (!Array.isArray(manifest.permissions) || !manifest.permissions.includes("tabs")) {
+    errors.push("extension manifest must declare the tabs permission (WEB-EXT-008)")
   }
   if (manifest.name !== "Tabsmith Browser Bridge") {
     errors.push("extension manifest name must be Tabsmith Browser Bridge")
   }
   for (const icon of ["16", "32", "48", "128"]) {
-    if (manifest.icons?.[icon] !== `icons/icon-${icon}.png`) {
+    const expected = `icons/icon-${icon}.png`
+    if (manifest.icons?.[icon] !== expected) {
       errors.push(`extension manifest must declare the ${icon}px icon`)
+    } else if (!files.has(`extension/${expected}`)) {
+      errors.push(`extension icon file extension/${expected} is missing (WEB-EXT-002)`)
     }
   }
   for (const [file, content] of entries(
     files,
     (file) => file.startsWith("src/") || file.startsWith("extension/"),
   )) {
-    if (/supercode|plasma/i.test(content)) errors.push(`${file} still contains an old product name`)
+    if (/supercode|plasma/i.test(content)) {
+      errors.push(`${file} still contains an old product name`)
+    }
   }
   return result(errors)
 }
@@ -285,28 +351,40 @@ const parseJson = (text: string | undefined): Record<string, unknown> | null => 
 export function checkVersion(files: Files): GuardResult {
   const pkg = parseJson(files.get("package.json"))
   const manifest = parseJson(files.get("extension/manifest.json"))
-  if (!pkg || !manifest) return result(["package.json and extension/manifest.json must be JSON"])
+  if (!pkg || !manifest) {
+    return result(["package.json and extension/manifest.json must be JSON"])
+  }
   const version = String(pkg.version)
   const match = SEMVER.exec(version)
-  if (!match) return result([`package.json version ${version} must be X.Y.Z or X.Y.Z-rc.N`])
+  if (!match) {
+    return result([`package.json version ${version} must be X.Y.Z or X.Y.Z-rc.N`])
+  }
   const errors: string[] = []
   const core = `${match[1]}.${match[2]}.${match[3]}`
-  if (manifest.version !== core) errors.push(`extension manifest version must be ${core}`)
-  if (manifest.version_name !== version)
+  if (manifest.version !== core) {
+    errors.push(`extension manifest version must be ${core}`)
+  }
+  if (manifest.version_name !== version) {
     errors.push(`extension manifest version_name must be ${version}`)
+  }
   return result(errors)
 }
 
 async function walk(root: string, prefix = ""): Promise<Files> {
   const files = new Map<string, string>()
   for (const entry of await readdir(path.join(root, prefix), { withFileTypes: true })) {
-    if (entry.name.startsWith(".") || entry.name === "node_modules" || entry.name === "dist")
+    if (entry.name.startsWith(".") || entry.name === "node_modules" || entry.name === "dist") {
       continue
+    }
     const relative = path.join(prefix, entry.name)
     if (entry.isDirectory()) {
-      for (const [file, content] of await walk(root, relative)) files.set(file, content)
-    } else if (/\.(ts|js|json)$/.test(entry.name)) {
+      for (const [file, content] of await walk(root, relative)) {
+        files.set(file, content)
+      }
+    } else if (/\.(ts|js|mjs|json)$/.test(entry.name)) {
       files.set(relative.replaceAll("\\", "/"), await readFile(path.join(root, relative), "utf8"))
+    } else if (/^extension\/icons\/.*\.png$/.test(relative.replaceAll("\\", "/"))) {
+      files.set(relative.replaceAll("\\", "/"), "")
     }
   }
   return files
@@ -339,9 +417,15 @@ const main = async () => {
       continue
     }
     failed = true
-    for (const error of outcome.errors) console.error(`fail ${name}: ${error}`)
+    for (const error of outcome.errors) {
+      console.error(`fail ${name}: ${error}`)
+    }
   }
-  if (failed) process.exitCode = 1
+  if (failed) {
+    process.exitCode = 1
+  }
 }
 
-if (import.meta.main) await main()
+if (import.meta.main) {
+  await main()
+}

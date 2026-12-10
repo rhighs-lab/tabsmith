@@ -17,14 +17,18 @@ export const EXTENSION_ORIGIN = `chrome-extension://${EXTENSION_ID}`
 
 export function bridgePort(): number {
   const raw = process.env.TABSMITH_PORT
-  if (raw === undefined) return DEFAULT_PORT
+  if (raw === undefined) {
+    return DEFAULT_PORT
+  }
   const port = Number(raw)
   return Number.isInteger(port) && port >= 0 && port < 65536 ? port : DEFAULT_PORT
 }
 
 export function mcpPort(): number {
   const raw = process.env.TABSMITH_MCP_PORT
-  if (raw === undefined) return DEFAULT_MCP_PORT
+  if (raw === undefined) {
+    return DEFAULT_MCP_PORT
+  }
   const port = Number(raw)
   return Number.isInteger(port) && port >= 0 && port < 65536 ? port : DEFAULT_MCP_PORT
 }
@@ -35,13 +39,17 @@ export function mcpHost(): string {
 
 export function mcpPath(): string {
   const raw = process.env.TABSMITH_MCP_PATH
-  if (raw === undefined || !raw.startsWith("/")) return "/mcp"
+  if (raw === undefined || !raw.startsWith("/")) {
+    return "/mcp"
+  }
   return raw
 }
 
 export function defaultCursor(): boolean {
   const raw = process.env.TABSMITH_CURSOR?.trim().toLowerCase()
-  if (raw === "0" || raw === "false" || raw === "off") return false
+  if (raw === "0" || raw === "false" || raw === "off") {
+    return false
+  }
   return true
 }
 
@@ -52,19 +60,25 @@ export function keepTabsOnClose(): boolean {
 
 export function dataDir(): string {
   const override = process.env.TABSMITH_DATA_DIR
-  if (override) return override
+  if (override) {
+    return override
+  }
   return path.join(os.homedir(), ".local", "share", APP_ID)
 }
 
 export function stateFile(): string {
   const override = process.env.TABSMITH_STATE_FILE
-  if (override) return override
+  if (override) {
+    return override
+  }
   return path.join(dataDir(), "browser-bridge-owner.json")
 }
 
 export function storageFile(): string {
   const override = process.env.TABSMITH_STORAGE_FILE
-  if (override) return override
+  if (override) {
+    return override
+  }
   return path.join(dataDir(), "state.json")
 }
 

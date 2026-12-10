@@ -53,9 +53,14 @@ export const errorOf = (result: ToolResult): string | undefined =>
 
 export const printResult = (result: ToolResult, json: boolean): number => {
   const error = errorOf(result)
-  if (json) console.log(JSON.stringify({ ...result.metadata, content: result.content }, null, 2))
-  else console.log(textOf(result))
-  if (error !== undefined) console.error(`error: ${error}`)
+  if (json) {
+    console.log(JSON.stringify({ ...result.metadata, content: result.content }, null, 2))
+  } else {
+    console.log(textOf(result))
+  }
+  if (error !== undefined) {
+    console.error(`error: ${error}`)
+  }
   return error === undefined ? 0 : 1
 }
 
@@ -83,7 +88,9 @@ const writeOptionalImages = async (
   tabId: number | undefined,
 ): Promise<string[]> => {
   const images = result.content.filter((part) => part.type === "image")
-  if (images.length === 0) return []
+  if (images.length === 0) {
+    return []
+  }
   const out = stringFlag(flags, "out")
   if (out === "-" && images.length === 1 && images[0]) {
     process.stdout.write(Buffer.from(images[0].data, "base64"))
@@ -93,7 +100,9 @@ const writeOptionalImages = async (
   const written: string[] = []
   for (let i = 0; i < images.length; i += 1) {
     const image = images[i]
-    if (!image) continue
+    if (!image) {
+      continue
+    }
     const fallback =
       images.length === 1
         ? `tabsmith-${tabId ?? "active"}-${stamp}.png`
@@ -117,11 +126,17 @@ export const withObservedTool = async (
   const channel = await openChannel()
   try {
     const result = await action({ channel })
-    if (json) return printResult(result, true)
+    if (json) {
+      return printResult(result, true)
+    }
     const error = errorOf(result)
-    if (error !== undefined) return printResult(result, false)
+    if (error !== undefined) {
+      return printResult(result, false)
+    }
     const written = await writeOptionalImages(result, flags, tabId)
-    if (written.length === 1 && written[0] === "-") return 0
+    if (written.length === 1 && written[0] === "-") {
+      return 0
+    }
     const suffix = written.map((file) => `wrote ${file}`).join("\n")
     console.log(suffix ? `${textOf(result)}\n${suffix}` : textOf(result))
     return 0
@@ -156,7 +171,9 @@ export const printStatus = async (json: boolean) => {
     console.log(`port: ${value.port}`)
     console.log(`extension: ${value.connected ? "connected" : "not connected"}`)
     console.log(`paired: ${value.paired ? "yes" : "no"}`)
-    if (loadedVersion) console.log(`extension loaded version: ${loadedVersion}`)
+    if (loadedVersion) {
+      console.log(`extension loaded version: ${loadedVersion}`)
+    }
     console.log(`extension disk version: ${diskVersion}`)
     if (stale) {
       console.log(
@@ -170,8 +187,12 @@ export const printStatus = async (json: boolean) => {
     } else if (!value.connected) {
       console.log("hint: check Chrome is open and click Reconnect in Tabsmith Browser Bridge")
     }
-    if (value.error) console.log(`error: ${value.error}`)
-    for (const event of value.events.slice(-6)) console.log(`event: ${event}`)
+    if (value.error) {
+      console.log(`error: ${value.error}`)
+    }
+    for (const event of value.events.slice(-6)) {
+      console.log(`event: ${event}`)
+    }
   } finally {
     await bestEffort("releasing the browser bridge", () => channel.stop())
   }
@@ -256,8 +277,11 @@ export const reloadExtension = async (json: boolean): Promise<number> => {
     return 0
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    if (json) console.log(JSON.stringify({ ok: false, error: message }, null, 2))
-    else console.error(`Cannot reload the extension: ${message}`)
+    if (json) {
+      console.log(JSON.stringify({ ok: false, error: message }, null, 2))
+    } else {
+      console.error(`Cannot reload the extension: ${message}`)
+    }
     return 1
   } finally {
     await bestEffort("releasing the browser bridge", () => channel.stop())
@@ -274,9 +298,13 @@ export const parseJsonSteps = async (
         ? await new Response(Bun.stdin.stream()).text()
         : await readFile(path.resolve(file), "utf8")
       : stringFlag(flags, "steps")
-  if (raw === undefined) throw new Error("batch needs --steps <json> or --file <path|->")
+  if (raw === undefined) {
+    throw new Error("batch needs --steps <json> or --file <path|->")
+  }
   const parsed: unknown = JSON.parse(raw)
-  if (!Array.isArray(parsed)) throw new Error("batch steps must be a JSON array")
+  if (!Array.isArray(parsed)) {
+    throw new Error("batch steps must be a JSON array")
+  }
   return parsed as browser.BatchStepInput[]
 }
 
@@ -287,7 +315,9 @@ export const parseFillFields = (
   const raw = stringFlag(flags, "fields")
   if (raw !== undefined) {
     const parsed: unknown = JSON.parse(raw)
-    if (!Array.isArray(parsed)) throw new Error("fill --fields must be a JSON array")
+    if (!Array.isArray(parsed)) {
+      throw new Error("fill --fields must be a JSON array")
+    }
     return parsed as browser.FillFieldInput[]
   }
   if (positionals.length === 0) {
@@ -295,7 +325,9 @@ export const parseFillFields = (
   }
   return positionals.map((entry) => {
     const idx = entry.indexOf("=")
-    if (idx <= 0) throw new Error(`fill argument must be target=value: ${entry}`)
+    if (idx <= 0) {
+      throw new Error(`fill argument must be target=value: ${entry}`)
+    }
     return { target: entry.slice(0, idx), value: entry.slice(idx + 1) }
   })
 }

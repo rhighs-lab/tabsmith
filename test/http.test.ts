@@ -16,7 +16,9 @@ const start = async (): Promise<HttpServer> => {
 }
 
 afterEach(async () => {
-  for (const server of servers.splice(0)) await server.stop()
+  for (const server of servers.splice(0)) {
+    await server.stop()
+  }
   delete process.env.TABSMITH_DATA_DIR
   delete process.env.TABSMITH_PORT
 })
@@ -37,7 +39,9 @@ const post = (server: HttpServer, body: unknown, sessionId?: string) =>
 const readRpc = async (response: Response): Promise<RpcReply> => {
   const body = await response.text()
   const line = body.split("\n").find((item) => item.startsWith("data: "))
-  if (line === undefined) throw new Error(`no SSE data frame in: ${body}`)
+  if (line === undefined) {
+    throw new Error(`no SSE data frame in: ${body}`)
+  }
   return JSON.parse(line.slice(6)) as RpcReply
 }
 

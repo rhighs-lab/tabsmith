@@ -108,18 +108,28 @@ export function createBridge(options: BridgeOptions): Bridge {
   let sequence = 0
 
   const notifyReady = () => {
-    for (const listener of [...readyListeners]) listener()
+    for (const listener of [...readyListeners]) {
+      listener()
+    }
   }
 
   const hasReadySocket = (capability: string | undefined): boolean => {
-    if (!authedSocket) return false
-    if (!capability) return true
+    if (!authedSocket) {
+      return false
+    }
+    if (!capability) {
+      return true
+    }
     return Boolean(extension?.capabilities?.includes(capability))
   }
 
   const waitForReconnect = (capability: string | undefined): Promise<boolean> => {
-    if (hasReadySocket(capability)) return Promise.resolve(true)
-    if (reconnectWaitMs <= 0) return Promise.resolve(false)
+    if (hasReadySocket(capability)) {
+      return Promise.resolve(true)
+    }
+    if (reconnectWaitMs <= 0) {
+      return Promise.resolve(false)
+    }
     return new Promise<boolean>((resolve) => {
       const done = (ok: boolean) => {
         clearTimeout(timer)
@@ -127,7 +137,9 @@ export function createBridge(options: BridgeOptions): Bridge {
         resolve(ok)
       }
       const check = () => {
-        if (hasReadySocket(capability)) done(true)
+        if (hasReadySocket(capability)) {
+          done(true)
+        }
       }
       const timer = setTimeout(() => done(hasReadySocket(capability)), reconnectWaitMs)
       readyListeners.add(check)
@@ -136,7 +148,9 @@ export function createBridge(options: BridgeOptions): Bridge {
 
   const record = (message: string) => {
     events.push(`${new Date().toISOString().slice(11, 19)} ${message}`)
-    if (events.length > 12) events.splice(0, events.length - 12)
+    if (events.length > 12) {
+      events.splice(0, events.length - 12)
+    }
     log(message)
   }
 
@@ -166,7 +180,9 @@ export function createBridge(options: BridgeOptions): Bridge {
 
   const failSocketPending = (socket: Bun.ServerWebSocket<SocketData>, error: Error) => {
     for (const [id, entry] of pending) {
-      if (entry.socket !== socket) continue
+      if (entry.socket !== socket) {
+        continue
+      }
       clearTimeout(entry.timer)
       entry.reject(error)
       pending.delete(id)
@@ -240,7 +256,9 @@ export function createBridge(options: BridgeOptions): Bridge {
     let message: Record<string, unknown>
     try {
       const parsed: unknown = JSON.parse(typeof raw === "string" ? raw : raw.toString())
-      if (!isRecord(parsed)) return
+      if (!isRecord(parsed)) {
+        return
+      }
       message = parsed
     } catch {
       return
@@ -263,7 +281,9 @@ export function createBridge(options: BridgeOptions): Bridge {
       return
     }
 
-    if (socket !== authedSocket) return
+    if (socket !== authedSocket) {
+      return
+    }
 
     switch (message.t) {
       case "hello":
@@ -283,13 +303,16 @@ export function createBridge(options: BridgeOptions): Bridge {
       case "pong":
         return
       case "event":
-        if (typeof message.name === "string")
+        if (typeof message.name === "string") {
           options.onEvent?.({ name: message.name, data: message.data })
+        }
         return
       case "res": {
         const id = String(message.id)
         const entry = pending.get(id)
-        if (!entry) return
+        if (!entry) {
+          return
+        }
         pending.delete(id)
         clearTimeout(entry.timer)
         if (message.ok) {
@@ -351,14 +374,22 @@ export function createBridge(options: BridgeOptions): Bridge {
     const safe = SAFE_RETRY_METHODS.has(method)
     const capability = requiredCapability(method, params)
     if (!authedSocket) {
-      if (!token) throw new Error(disconnectedMessage())
-      if (safe) await waitForReconnect(capability)
-      if (!authedSocket) throw new Error(disconnectedMessage())
+      if (!token) {
+        throw new Error(disconnectedMessage())
+      }
+      if (safe) {
+        await waitForReconnect(capability)
+      }
+      if (!authedSocket) {
+        throw new Error(disconnectedMessage())
+      }
     }
     try {
       return await sendOnce<T>(authedSocket, method, params, timeoutMs)
     } catch (error) {
-      if (!(error instanceof SocketDroppedError)) throw error
+      if (!(error instanceof SocketDroppedError)) {
+        throw error
+      }
       if (!safe) {
         throw new Error(
           `browser bridge: extension disconnected during ${method}; the action may or may not have happened — check page state before retrying`,
@@ -378,12 +409,17 @@ export function createBridge(options: BridgeOptions): Bridge {
 
   const handleControl = async (request: Request): Promise<Response> => {
     const controlToken = options.controlToken
-    if (!controlToken) return new Response("not found", { status: 404 })
-    if (request.method !== "POST") return json({ ok: false, error: "method not allowed" }, 405)
+    if (!controlToken) {
+      return new Response("not found", { status: 404 })
+    }
+    if (request.method !== "POST") {
+      return json({ ok: false, error: "method not allowed" }, 405)
+    }
     const header = request.headers.get("authorization") ?? ""
     const presented = header.startsWith("Bearer ") ? header.slice(7) : ""
-    if (!presented || !sameSecret(presented, controlToken))
+    if (!presented || !sameSecret(presented, controlToken)) {
       return json({ ok: false, error: "unauthorized" }, 401)
+    }
     if (!(request.headers.get("content-type") ?? "").startsWith("application/json")) {
       return json({ ok: false, error: "unsupported media type" }, 415)
     }
@@ -391,7 +427,9 @@ export function createBridge(options: BridgeOptions): Bridge {
     let body: Record<string, unknown>
     try {
       const parsed: unknown = await request.json()
-      if (!isRecord(parsed)) return json({ ok: false, error: "bad request" }, 400)
+      if (!isRecord(parsed)) {
+        return json({ ok: false, error: "bad request" }, 400)
+      }
       body = parsed
     } catch {
       return json({ ok: false, error: "bad request" }, 400)
@@ -410,12 +448,15 @@ export function createBridge(options: BridgeOptions): Bridge {
       })
     }
 
-    if (body.op === "pair") return json({ ok: true, result: issuePairing() })
+    if (body.op === "pair") {
+      return json({ ok: true, result: issuePairing() })
+    }
 
     if (body.op === "request") {
       const method = typeof body.method === "string" ? body.method : ""
-      if (!FORWARDABLE.has(method))
+      if (!FORWARDABLE.has(method)) {
         return json({ ok: false, error: `method not allowed: ${method}` }, 400)
+      }
       const timeoutMs =
         typeof body.timeoutMs === "number" && Number.isFinite(body.timeoutMs) && body.timeoutMs > 0
           ? Math.min(Math.round(body.timeoutMs), 120_000)
@@ -448,36 +489,53 @@ export function createBridge(options: BridgeOptions): Bridge {
     },
 
     async start() {
-      if (server) return
+      if (server) {
+        return
+      }
       try {
         server = Bun.serve<SocketData>({
           hostname: "127.0.0.1",
           port: options.port,
           fetch(request, srv) {
             const url = new URL(request.url)
-            if (url.pathname.startsWith("/pair/")) return handlePairPage(request, url)
-            if (url.pathname === "/rpc") return handleControl(request)
-            if (url.pathname !== "/ws") return new Response("not found", { status: 404 })
+            if (url.pathname.startsWith("/pair/")) {
+              return handlePairPage(request, url)
+            }
+            if (url.pathname === "/rpc") {
+              return handleControl(request)
+            }
+            if (url.pathname !== "/ws") {
+              return new Response("not found", { status: 404 })
+            }
             const origin = request.headers.get("origin") ?? ""
-            if (origin !== options.extensionOrigin)
+            if (origin !== options.extensionOrigin) {
               return new Response("forbidden", { status: 403 })
-            if (srv.upgrade(request, { data: { authed: false, lastSeen: now() } })) return undefined
+            }
+            if (srv.upgrade(request, { data: { authed: false, lastSeen: now() } })) {
+              return undefined
+            }
             return new Response("upgrade failed", { status: 400 })
           },
           websocket: {
             open(socket) {
               record("extension socket opened")
               setTimeout(() => {
-                if (!socket.data.authed) closeUnauthenticated(socket, "authentication timeout")
+                if (!socket.data.authed) {
+                  closeUnauthenticated(socket, "authentication timeout")
+                }
               }, authTimeoutMs)
             },
             message: handleMessage,
             close(socket) {
               record("extension socket closed")
               for (const [id, entry] of approvals) {
-                if (entry.socket === socket) approvals.delete(id)
+                if (entry.socket === socket) {
+                  approvals.delete(id)
+                }
               }
-              if (socket !== authedSocket) return
+              if (socket !== authedSocket) {
+                return
+              }
               authedSocket = undefined
               extension = undefined
               failPending(new SocketDroppedError("browser bridge: extension disconnected"))
@@ -491,7 +549,9 @@ export function createBridge(options: BridgeOptions): Bridge {
       }
       heartbeat = setInterval(() => {
         const socket = authedSocket
-        if (!socket) return
+        if (!socket) {
+          return
+        }
         if (now() - socket.data.lastSeen > staleMs) {
           closeSocket(socket, 1001, "stale")
           return
@@ -512,10 +572,14 @@ export function createBridge(options: BridgeOptions): Bridge {
       const socket = authedSocket
       authedSocket = undefined
       extension = undefined
-      if (socket) closeSocket(socket, 1001, "bridge stopped")
+      if (socket) {
+        closeSocket(socket, 1001, "bridge stopped")
+      }
       const running = server
       server = undefined
-      if (running) await running.stop(true)
+      if (running) {
+        await running.stop(true)
+      }
     },
 
     pair: issuePairing,

@@ -17,8 +17,12 @@ async function waitFor(fn, { timeoutMs = 20_000, intervalMs = 200, label = "cond
   const started = Date.now()
   for (;;) {
     const value = await fn().catch(() => undefined)
-    if (value) return value
-    if (Date.now() - started > timeoutMs) throw new Error(`timed out waiting for ${label}`)
+    if (value) {
+      return value
+    }
+    if (Date.now() - started > timeoutMs) {
+      throw new Error(`timed out waiting for ${label}`)
+    }
     await new Promise((resolve) => setTimeout(resolve, intervalMs))
   }
 }
@@ -35,11 +39,16 @@ class Cdp {
       } catch {
         return
       }
-      if (!message.id || !this.pending.has(message.id)) return
+      if (!message.id || !this.pending.has(message.id)) {
+        return
+      }
       const { resolve, reject } = this.pending.get(message.id)
       this.pending.delete(message.id)
-      if (message.error) reject(new Error(`${message.error.code}: ${message.error.message}`))
-      else resolve(message.result)
+      if (message.error) {
+        reject(new Error(`${message.error.code}: ${message.error.message}`))
+      } else {
+        resolve(message.result)
+      }
     })
   }
 
@@ -48,7 +57,9 @@ class Cdp {
     const cdp = new Cdp(socket)
     await new Promise((resolve, reject) => {
       socket.addEventListener("open", () => resolve(), { once: true })
-      socket.addEventListener("error", () => reject(new Error("cdp connect failed")), { once: true })
+      socket.addEventListener("error", () => reject(new Error("cdp connect failed")), {
+        once: true,
+      })
     })
     return cdp
   }
@@ -486,7 +497,9 @@ process.once("exit", () => {
 })
 chrome.stderr.on("data", (chunk) => {
   const line = String(chunk).trim()
-  if (line) log("chrome:", line)
+  if (line) {
+    log("chrome:", line)
+  }
 })
 
 let cdp
@@ -500,7 +513,9 @@ try {
 
   const loaded = await cdp.send("Extensions.loadUnpacked", { path: EXTENSION_DIR })
   log(`loaded extension ${loaded.id}`)
-  if (loaded.id !== EXTENSION_ID) throw new Error(`extension id mismatch: ${loaded.id} != ${EXTENSION_ID}`)
+  if (loaded.id !== EXTENSION_ID) {
+    throw new Error(`extension id mismatch: ${loaded.id} != ${EXTENSION_ID}`)
+  }
 
   const popupUrl = `chrome-extension://${EXTENSION_ID}/popup.html`
   const { targetId } = await cdp.send("Target.createTarget", { url: popupUrl })
@@ -535,12 +550,20 @@ try {
   if (bridge.port !== 47389) {
     await cdp.send(
       "Runtime.evaluate",
-      { expression: `chrome.storage.local.set({ port: ${bridge.port} })`, awaitPromise: true, returnByValue: true },
+      {
+        expression: `chrome.storage.local.set({ port: ${bridge.port} })`,
+        awaitPromise: true,
+        returnByValue: true,
+      },
       sessionId,
     )
     await cdp.send(
       "Runtime.evaluate",
-      { expression: `chrome.runtime.sendMessage({ type: "reconnect" })`, awaitPromise: true, returnByValue: true },
+      {
+        expression: `chrome.runtime.sendMessage({ type: "reconnect" })`,
+        awaitPromise: true,
+        returnByValue: true,
+      },
       sessionId,
     )
   }
@@ -566,17 +589,25 @@ try {
   const pairUrl = pairTarget.url
   log(`pair approval page ${pairUrl}`)
   const approvalPage = await fetch(pairUrl)
-  if (!approvalPage.ok) throw new Error(`pair page returned ${approvalPage.status}`)
+  if (!approvalPage.ok) {
+    throw new Error(`pair page returned ${approvalPage.status}`)
+  }
   const token = new URL(pairUrl).searchParams.get("token")
-  if (!token) throw new Error("pair URL has no token")
+  if (!token) {
+    throw new Error("pair URL has no token")
+  }
   const approved = await fetch(pairUrl, {
     method: "POST",
     body: new URLSearchParams({ token, decision: "allow" }),
   })
-  if (!approved.ok) throw new Error(`pair approval returned ${approved.status}`)
+  if (!approved.ok) {
+    throw new Error(`pair approval returned ${approved.status}`)
+  }
   log("approved through the local page")
 
-  await waitFor(() => Promise.resolve(bridge.paired && bridge.connected), { label: "paired connection" })
+  await waitFor(() => Promise.resolve(bridge.paired && bridge.connected), {
+    label: "paired connection",
+  })
   log("bridge reports paired + connected")
 
   const status = await bridge.request("status")
@@ -584,16 +615,22 @@ try {
 
   const tab = await bridge.request("tabs.open", { url: "example.com" })
   log("opened tab:", JSON.stringify(tab))
-  if (typeof tab.groupId !== "number") throw new Error(`tab was not grouped (groupId=${tab.groupId})`)
+  if (typeof tab.groupId !== "number") {
+    throw new Error(`tab was not grouped (groupId=${tab.groupId})`)
+  }
 
   const snapshot = await bridge.request("page.snapshot", { tabId: tab.id })
   log(`snapshot: ${snapshot.elements.length} element(s)`)
   const link = snapshot.elements.find((element) => element.tag === "a")
-  if (!link) throw new Error("no link found on example.com")
+  if (!link) {
+    throw new Error("no link found on example.com")
+  }
 
   const moved = await bridge.request("page.pointer", { tabId: tab.id, ref: link.ref })
   log("pointer:", JSON.stringify(moved))
-  if (typeof moved.x !== "number" || typeof moved.y !== "number") throw new Error("pointer returned no coordinates")
+  if (typeof moved.x !== "number" || typeof moved.y !== "number") {
+    throw new Error("pointer returned no coordinates")
+  }
 
   const page = await bridge.request("page.text", { tabId: tab.id })
   log(`page text: ${String(page.text).slice(0, 60).replaceAll("\n", " ")}…`)
@@ -601,7 +638,9 @@ try {
   await bridge.request("page.navigate", { tabId: tab.id, url: `${fixtureUrl}/trusted-types` })
   const ttSnap = await bridge.request("page.snapshot", { tabId: tab.id })
   const ttBtn = ttSnap.elements.find((element) => element.text.includes("Trusted click"))
-  if (!ttBtn) throw new Error("trusted-types button not found in snapshot")
+  if (!ttBtn) {
+    throw new Error("trusted-types button not found in snapshot")
+  }
   await bridge.request("page.pointer", { tabId: tab.id, ref: ttBtn.ref, click: true })
   const ttText = await bridge.request("page.text", { tabId: tab.id })
   if (!String(ttText.text).includes("clicked-under-trusted-types")) {
@@ -612,7 +651,9 @@ try {
   await bridge.request("page.navigate", { tabId: tab.id, url: `${fixtureUrl}/broken-overlay` })
   const boSnap = await bridge.request("page.snapshot", { tabId: tab.id })
   const boBtn = boSnap.elements.find((element) => element.text.includes("Overlay fail click"))
-  if (!boBtn) throw new Error("broken-overlay button not found in snapshot")
+  if (!boBtn) {
+    throw new Error("broken-overlay button not found in snapshot")
+  }
   await bridge.request("page.pointer", { tabId: tab.id, ref: boBtn.ref, click: true })
   const boText = await bridge.request("page.text", { tabId: tab.id })
   if (!String(boText.text).includes("clicked-despite-overlay-error")) {
@@ -658,10 +699,14 @@ try {
     })
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    if (!message.includes("#never-exists")) throw new Error(`unclear waitFor error: ${message}`)
+    if (!message.includes("#never-exists")) {
+      throw new Error(`unclear waitFor error: ${message}`)
+    }
     waitFailed = true
   }
-  if (!waitFailed) throw new Error("waitFor should have timed out for #never-exists")
+  if (!waitFailed) {
+    throw new Error("waitFor should have timed out for #never-exists")
+  }
   log("waitFor match + timeout ok")
 
   const navObs = await bridge.request("page.navigate", {
@@ -670,7 +715,9 @@ try {
     observe: "snapshot",
   })
   const nextLink = navObs.observation?.elements?.find((element) => element.text.includes("Go Next"))
-  if (!nextLink) throw new Error(`navigate observe:snapshot failed: ${JSON.stringify(navObs)}`)
+  if (!nextLink) {
+    throw new Error(`navigate observe:snapshot failed: ${JSON.stringify(navObs)}`)
+  }
   const clickObs = await bridge.request("page.pointer", {
     tabId: tab.id,
     ref: nextLink.ref,
@@ -684,7 +731,9 @@ try {
   const arrived = clickObs.observation?.elements?.find((element) =>
     element.text.includes("Arrived Button"),
   )
-  if (!arrived) throw new Error(`pointer observe:snapshot failed: ${JSON.stringify(clickObs)}`)
+  if (!arrived) {
+    throw new Error(`pointer observe:snapshot failed: ${JSON.stringify(clickObs)}`)
+  }
   log("navigate + pointer observe:snapshot & urlChanged ok")
 
   await bridge.request("page.navigate", { tabId: tab.id, url: `${fixtureUrl}/covered` })
@@ -694,7 +743,10 @@ try {
     click: true,
     cursor: false,
   })
-  if (coveredClick.hitTarget !== false || !String(coveredClick.hitElement ?? "").includes("blocker")) {
+  if (
+    coveredClick.hitTarget !== false ||
+    !String(coveredClick.hitElement ?? "").includes("blocker")
+  ) {
     throw new Error(`expected mismatched click target: ${JSON.stringify(coveredClick)}`)
   }
   log(`covered click detection ok (${coveredClick.hitElement})`)
@@ -795,9 +847,13 @@ try {
   await bridge.request("page.navigate", { tabId: tab.id, url: `${fixtureUrl}/rich-snapshot` })
   const richSnap = await bridge.request("page.snapshot", { tabId: tab.id })
   const findEl = (pred) => richSnap.elements.find(pred)
-  const optEl = findEl((e) => e.role === "option" && e.text === "app_mention" && e.selected === true)
+  const optEl = findEl(
+    (e) => e.role === "option" && e.text === "app_mention" && e.selected === true,
+  )
   const radioEl = findEl((e) => e.role === "radio" && e.text === "Internal" && e.checked === true)
-  const switchEl = findEl((e) => e.role === "switch" && e.text === "Dark Mode" && e.checked === false)
+  const switchEl = findEl(
+    (e) => e.role === "switch" && e.text === "Dark Mode" && e.checked === false,
+  )
   const fallbackEl = findEl((e) => e.text === "row-actions")
   const shadowEl = findEl((e) => e.text === "Shadow Click")
   const frameEl = findEl((e) => e.text === "Inside Iframe")
@@ -807,9 +863,24 @@ try {
   if (!optEl.rect || typeof optEl.rect.x !== "number") {
     throw new Error(`missing bounding box on snapshot entry: ${JSON.stringify(optEl)}`)
   }
-  await bridge.request("page.pointer", { tabId: tab.id, ref: switchEl.ref, click: true, cursor: false })
-  await bridge.request("page.pointer", { tabId: tab.id, ref: shadowEl.ref, click: true, cursor: false })
-  await bridge.request("page.pointer", { tabId: tab.id, ref: frameEl.ref, click: true, cursor: false })
+  await bridge.request("page.pointer", {
+    tabId: tab.id,
+    ref: switchEl.ref,
+    click: true,
+    cursor: false,
+  })
+  await bridge.request("page.pointer", {
+    tabId: tab.id,
+    ref: shadowEl.ref,
+    click: true,
+    cursor: false,
+  })
+  await bridge.request("page.pointer", {
+    tabId: tab.id,
+    ref: frameEl.ref,
+    click: true,
+    cursor: false,
+  })
   const richText = await bridge.request("page.text", { tabId: tab.id })
   for (const marker of ["toggle:true", "shadow-clicked", "iframe-clicked"]) {
     if (!String(richText.text).includes(marker)) {
@@ -832,7 +903,9 @@ try {
   if (!annotatedShot.data || annotatedShot.annotated !== true) {
     throw new Error("annotated screenshot did not return annotated PNG")
   }
-  log("rich snapshot (roles, state, shadow DOM, iframe, scope/filter, truncation, annotated shot) ok")
+  log(
+    "rich snapshot (roles, state, shadow DOM, iframe, scope/filter, truncation, annotated shot) ok",
+  )
 
   await bridge.request("page.navigate", { tabId: tab.id, url: `${fixtureUrl}/batch-demo` })
   const eventsToAdd = [
@@ -940,22 +1013,30 @@ try {
   try {
     await bridge.request("page.text", { sessionId: "session-multi" })
   } catch (error) {
-    if (String(error).includes("multiple agent tabs")) ambiguousFailed = true
+    if (String(error).includes("multiple agent tabs")) {
+      ambiguousFailed = true
+    }
   }
-  if (!ambiguousFailed) throw new Error("expected multi-tab session without tabId to require tabId")
+  if (!ambiguousFailed) {
+    throw new Error("expected multi-tab session without tabId to require tabId")
+  }
 
   await bridge.request("status", { idleDetachMs: 250 })
   await bridge.request("page.text", { tabId: tabA.id })
   await new Promise((resolve) => setTimeout(resolve, 450))
   const afterIdle = await bridge.request("status")
   if ((afterIdle.attached ?? []).length !== 0) {
-    throw new Error(`expected idle debugger detach, still attached: ${JSON.stringify(afterIdle.attached)}`)
+    throw new Error(
+      `expected idle debugger detach, still attached: ${JSON.stringify(afterIdle.attached)}`,
+    )
   }
   log("parallel sessions, multi-tab reads, clipboard lock, and idle debugger detach ok")
 
   const singleGroupCheck = new Set(multiOpen.tabs.map((item) => item.groupId))
   if (singleGroupCheck.size !== 1 || typeof multiOpen.tabs[0]?.groupId !== "number") {
-    throw new Error(`parallel tabs.open created duplicate groups: ${JSON.stringify(multiOpen.tabs)}`)
+    throw new Error(
+      `parallel tabs.open created duplicate groups: ${JSON.stringify(multiOpen.tabs)}`,
+    )
   }
   const keepTab = await bridge.request("tabs.open", {
     url: `${fixtureUrl}/parallel?id=KEEP`,
@@ -967,7 +1048,9 @@ try {
     sessionId: "session-close-test",
   })
   if (ephTab.active !== false) {
-    throw new Error(`expected browser_open to open background tab by default: ${JSON.stringify(ephTab)}`)
+    throw new Error(
+      `expected browser_open to open background tab by default: ${JSON.stringify(ephTab)}`,
+    )
   }
   const sessionClosed = await bridge.request("session.close", { sessionId: "session-close-test" })
   if (!sessionClosed.closed?.includes(ephTab.id) || sessionClosed.closed?.includes(keepTab.id)) {
@@ -995,9 +1078,13 @@ try {
   try {
     await bridge.request("page.text", { tabId: tab.id })
   } catch (error) {
-    if (String(error).includes("browser_dialog")) blockedReadFailed = true
+    if (String(error).includes("browser_dialog")) {
+      blockedReadFailed = true
+    }
   }
-  if (!blockedReadFailed) throw new Error("expected page.text to fail fast while JS dialog is open")
+  if (!blockedReadFailed) {
+    throw new Error("expected page.text to fail fast while JS dialog is open")
+  }
   const acceptedConfirm = await bridge.request("page.dialog", {
     tabId: tab.id,
     action: "accept",
@@ -1108,7 +1195,9 @@ try {
   }
   log("scroll (container + intoView), native <select>, scoped text, and back/forward/reload ok")
 
-  if (!pairedToken) throw new Error("paired token was not captured")
+  if (!pairedToken) {
+    throw new Error("paired token was not captured")
+  }
   await bridge.stop()
   bridge = createBridge({
     port: PORT,
@@ -1122,7 +1211,9 @@ try {
     throw new Error(`read after service restart failed: ${JSON.stringify(recoveredText)}`)
   }
   const recoveredVersion = bridge.extension?.versionName ?? bridge.extension?.version
-  if (!recoveredVersion) throw new Error("reconnected extension did not report versionName")
+  if (!recoveredVersion) {
+    throw new Error("reconnected extension did not report versionName")
+  }
   log(`service restart recovery without re-pairing ok (version ${recoveredVersion})`)
 
   console.log("\nE2E OK")

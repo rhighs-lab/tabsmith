@@ -24,7 +24,9 @@ try {
   await mkdir(path.dirname(out), { recursive: true })
   await rm(out, { force: true })
   const zip = Bun.spawnSync(["zip", "-r", "-X", "-q", out, "."], { cwd: tmp, stderr: "inherit" })
-  if (zip.exitCode !== 0) throw new Error(`zip exited with ${zip.exitCode}`)
+  if (zip.exitCode !== 0) {
+    throw new Error(`zip exited with ${zip.exitCode}`)
+  }
 } finally {
   await rm(tmp, { recursive: true, force: true })
 }

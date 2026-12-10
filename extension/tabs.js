@@ -16,10 +16,14 @@ let hydrated = false
 let hydrating = null
 
 async function persistState() {
-  if (!chrome.storage?.session) return
+  if (!chrome.storage?.session) {
+    return
+  }
   const serializedSessions = {}
   for (const [sid, set] of sessionTabs) {
-    if (set.size > 0) serializedSessions[sid] = [...set]
+    if (set.size > 0) {
+      serializedSessions[sid] = [...set]
+    }
   }
   try {
     await chrome.storage.session.set({
@@ -33,11 +37,17 @@ async function persistState() {
 }
 
 async function ensureHydrated() {
-  if (hydrated) return
-  if (hydrating) return hydrating
+  if (hydrated) {
+    return
+  }
+  if (hydrating) {
+    return hydrating
+  }
   hydrating = (async () => {
     try {
-      if (!chrome.storage?.session) return
+      if (!chrome.storage?.session) {
+        return
+      }
       const stored = await chrome.storage.session.get([
         SESSION_TABS_KEY,
         AGENT_TABS_KEY,
@@ -46,22 +56,32 @@ async function ensureHydrated() {
       const sessionsObj = stored[SESSION_TABS_KEY]
       if (sessionsObj && typeof sessionsObj === "object") {
         for (const [sid, ids] of Object.entries(sessionsObj)) {
-          if (!Array.isArray(ids)) continue
+          if (!Array.isArray(ids)) {
+            continue
+          }
           const set = sessionTabs.get(sid) ?? new Set()
           for (const id of ids) {
-            if (typeof id === "number") set.add(id)
+            if (typeof id === "number") {
+              set.add(id)
+            }
           }
-          if (set.size > 0) sessionTabs.set(sid, set)
+          if (set.size > 0) {
+            sessionTabs.set(sid, set)
+          }
         }
       }
       if (Array.isArray(stored[AGENT_TABS_KEY])) {
         for (const id of stored[AGENT_TABS_KEY]) {
-          if (typeof id === "number") agentTabs.add(id)
+          if (typeof id === "number") {
+            agentTabs.add(id)
+          }
         }
       }
       if (Array.isArray(stored[KEEP_OPEN_KEY])) {
         for (const id of stored[KEEP_OPEN_KEY]) {
-          if (typeof id === "number") keepOpenTabs.add(id)
+          if (typeof id === "number") {
+            keepOpenTabs.add(id)
+          }
         }
       }
     } catch {
@@ -90,7 +110,9 @@ export function withTabLock(tabId, fn) {
   )
   tabQueues.set(tabId, tail)
   void tail.then(() => {
-    if (tabQueues.get(tabId) === tail) tabQueues.delete(tabId)
+    if (tabQueues.get(tabId) === tail) {
+      tabQueues.delete(tabId)
+    }
   })
   return run
 }
@@ -104,16 +126,22 @@ function withGroupLock(windowId, fn) {
   )
   groupQueues.set(windowId, tail)
   void tail.then(() => {
-    if (groupQueues.get(windowId) === tail) groupQueues.delete(windowId)
+    if (groupQueues.get(windowId) === tail) {
+      groupQueues.delete(windowId)
+    }
   })
   return run
 }
 
 export async function recordSessionTab(sessionId, tabId, keepOpen = false) {
   await ensureHydrated()
-  if (typeof tabId !== "number") return
+  if (typeof tabId !== "number") {
+    return
+  }
   agentTabs.add(tabId)
-  if (keepOpen) keepOpenTabs.add(tabId)
+  if (keepOpen) {
+    keepOpenTabs.add(tabId)
+  }
   if (typeof sessionId === "string" && sessionId.length > 0) {
     let set = sessionTabs.get(sessionId)
     if (!set) {
@@ -139,7 +167,9 @@ export async function getOwnershipSets(sessionId) {
 async function liveTabsForSession(sessionId) {
   await ensureHydrated()
   const set = sessionTabs.get(sessionId)
-  if (!set || set.size === 0) return []
+  if (!set || set.size === 0) {
+    return []
+  }
   const live = []
   let pruned = false
   for (const id of [...set]) {
@@ -153,8 +183,12 @@ async function liveTabsForSession(sessionId) {
       pruned = true
     }
   }
-  if (set.size === 0) sessionTabs.delete(sessionId)
-  if (pruned) await persistState()
+  if (set.size === 0) {
+    sessionTabs.delete(sessionId)
+  }
+  if (pruned) {
+    await persistState()
+  }
   return live
 }
 
@@ -162,29 +196,39 @@ export async function resolveTab(tabId, sessionId) {
   await ensureHydrated()
   if (typeof tabId === "number") {
     const tab = await chrome.tabs.get(tabId).catch(() => null)
-    if (!tab) throw new Error(`tab ${tabId} not found`)
+    if (!tab) {
+      throw new Error(`tab ${tabId} not found`)
+    }
     return tab
   }
 
   if (typeof sessionId === "string" && sessionId.length > 0) {
     const live = await liveTabsForSession(sessionId)
-    if (live.length === 1) return live[0]
+    if (live.length === 1) {
+      return live[0]
+    }
     if (live.length > 1) {
       const ids = live.map((item) => item.id).join(", ")
       throw new Error(`session has multiple agent tabs (${ids}); pass an explicit tabId`)
     }
     const [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true })
-    if (!active) throw new Error("no active tab to act on")
+    if (!active) {
+      throw new Error("no active tab to act on")
+    }
     return active
   }
 
   if (lastCliTabId !== null) {
     const tab = await chrome.tabs.get(lastCliTabId).catch(() => null)
-    if (tab) return tab
+    if (tab) {
+      return tab
+    }
     lastCliTabId = null
   }
   const [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true })
-  if (!active) throw new Error("no active tab to act on")
+  if (!active) {
+    throw new Error("no active tab to act on")
+  }
   return active
 }
 
@@ -197,7 +241,11 @@ export function ensureGroup(windowId, tabId) {
       return existing.id
     }
     const groupId = await chrome.tabs.group({ tabIds: [tabId], createProperties: { windowId } })
-    await chrome.tabGroups.update(groupId, { title: GROUP_TITLE, color: "yellow", collapsed: false })
+    await chrome.tabGroups.update(groupId, {
+      title: GROUP_TITLE,
+      color: "yellow",
+      collapsed: false,
+    })
     return groupId
   })
 }
@@ -211,7 +259,9 @@ async function openOneTab(rawUrl, options) {
   const url = normalizeUrl(rawUrl)
   const tab = await chrome.tabs.create({ url, active: options.active })
   await recordSessionTab(options.sessionId, tab.id, options.keepOpen)
-  if (tab.id !== undefined) await waitForLoad(tab.id)
+  if (tab.id !== undefined) {
+    await waitForLoad(tab.id)
+  }
   let groupId = null
   try {
     groupId = await ensureGroup(tab.windowId, tab.id)
@@ -262,14 +312,17 @@ async function removeTabIds(ids) {
       await chrome.tabs.remove(id)
       closed.push(id)
     } catch {
-      continue
     } finally {
       agentTabs.delete(id)
       keepOpenTabs.delete(id)
-      if (lastCliTabId === id) lastCliTabId = null
+      if (lastCliTabId === id) {
+        lastCliTabId = null
+      }
       for (const [sid, set] of sessionTabs) {
         set.delete(id)
-        if (set.size === 0) sessionTabs.delete(sid)
+        if (set.size === 0) {
+          sessionTabs.delete(sid)
+        }
       }
     }
   }
@@ -299,7 +352,9 @@ export async function closeTabs(params) {
   }
   if (sessionId) {
     const live = await liveTabsForSession(sessionId)
-    if (live.length === 0) return { closed: [] }
+    if (live.length === 0) {
+      return { closed: [] }
+    }
     if (live.length === 1) {
       const closed = await removeTabIds([live[0].id])
       return { closed }
@@ -316,7 +371,9 @@ export async function closeTabs(params) {
 
 export async function closeSessionTabs(sessionId) {
   await ensureHydrated()
-  if (typeof sessionId !== "string" || !sessionId) return { closed: [] }
+  if (typeof sessionId !== "string" || !sessionId) {
+    return { closed: [] }
+  }
   const live = await liveTabsForSession(sessionId)
   const ephemeral = live.filter((tab) => !keepOpenTabs.has(tab.id)).map((tab) => tab.id)
   const closed = await removeTabIds(ephemeral)
@@ -334,7 +391,9 @@ export async function closeAllAgentTabs() {
     if (groupIds.size > 0) {
       const allTabs = await chrome.tabs.query({})
       for (const tab of allTabs) {
-        if (typeof tab.id === "number" && groupIds.has(tab.groupId)) ids.add(tab.id)
+        if (typeof tab.id === "number" && groupIds.has(tab.groupId)) {
+          ids.add(tab.id)
+        }
       }
     }
   } catch {
@@ -344,12 +403,16 @@ export async function closeAllAgentTabs() {
 }
 
 chrome.tabs.onRemoved.addListener((tabId) => {
-  if (lastCliTabId === tabId) lastCliTabId = null
+  if (lastCliTabId === tabId) {
+    lastCliTabId = null
+  }
   agentTabs.delete(tabId)
   keepOpenTabs.delete(tabId)
   for (const [sid, set] of sessionTabs) {
     set.delete(tabId)
-    if (set.size === 0) sessionTabs.delete(sid)
+    if (set.size === 0) {
+      sessionTabs.delete(sid)
+    }
   }
   void persistState()
 })

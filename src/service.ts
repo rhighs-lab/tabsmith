@@ -122,7 +122,6 @@ const run = (args: readonly string[]): LaunchResult => {
   }
 }
 
-/** LaunchAgent domain: one instance per logged-in user session. */
 const domain = (): string => `gui/${os.userInfo().uid}`
 
 export const load = (plan: ServicePlan): LaunchResult =>
@@ -150,7 +149,6 @@ export const readStatus = (plan: ServicePlan): ServiceStatus => {
   return { loaded, state, pid: Number.isFinite(pid) ? pid : undefined }
 }
 
-/** Launchd tears down asynchronously, so reloading needs a bounded retry. */
 export const restart = async (plan: ServicePlan): Promise<LaunchResult> => {
   unload(plan)
   let result = load(plan)
@@ -163,11 +161,15 @@ export const restart = async (plan: ServicePlan): Promise<LaunchResult> => {
 
 export const writePlist = (plan: ServicePlan): void => {
   const file = plan.plistPath
-  if (existsSync(file)) unlinkSync(file)
+  if (existsSync(file)) {
+    unlinkSync(file)
+  }
   Bun.write(file, plist(plan))
 }
 
 export const removePlist = (plan: ServicePlan): void => {
   const file = plan.plistPath
-  if (existsSync(file)) unlinkSync(file)
+  if (existsSync(file)) {
+    unlinkSync(file)
+  }
 }

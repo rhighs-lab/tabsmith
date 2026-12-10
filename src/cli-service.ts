@@ -38,7 +38,9 @@ export const runServiceCommand = async (action: string, json: boolean): Promise<
       return 1
     }
     const result = await restart(plan)
-    if (result.ok) return 0
+    if (result.ok) {
+      return 0
+    }
     console.error(`failed to load the launchd service: ${result.stderr || result.stdout}`)
     return 1
   }

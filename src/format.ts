@@ -58,26 +58,48 @@ export const formatSnapshot = (result: SnapshotPayload): string => {
   const elements = result.elements ?? []
   const lines = elements.map((element) => {
     const parts = [`[${element.ref ?? "?"}]`, element.tag ?? "?"]
-    if (element.role) parts.push(`role=${element.role}`)
-    if (element.type) parts.push(`(${element.type})`)
-    if (element.text) parts.push(`"${element.text}"`)
+    if (element.role) {
+      parts.push(`role=${element.role}`)
+    }
+    if (element.type) {
+      parts.push(`(${element.type})`)
+    }
+    if (element.text) {
+      parts.push(`"${element.text}"`)
+    }
     if (element.value !== undefined && element.value !== "" && element.value !== element.text) {
       parts.push(`value="${element.value}"`)
     }
     const flags: string[] = []
-    if (element.checked) flags.push("checked")
-    if (element.selected) flags.push("selected")
-    if (element.disabled) flags.push("disabled")
-    if (element.expanded !== undefined) flags.push(element.expanded ? "expanded" : "collapsed")
-    if (element.focused) flags.push("focused")
-    if (flags.length > 0) parts.push(`[${flags.join(",")}]`)
-    if (element.href) parts.push(`— ${element.href}`)
+    if (element.checked) {
+      flags.push("checked")
+    }
+    if (element.selected) {
+      flags.push("selected")
+    }
+    if (element.disabled) {
+      flags.push("disabled")
+    }
+    if (element.expanded !== undefined) {
+      flags.push(element.expanded ? "expanded" : "collapsed")
+    }
+    if (element.focused) {
+      flags.push("focused")
+    }
+    if (flags.length > 0) {
+      parts.push(`[${flags.join(",")}]`)
+    }
+    if (element.href) {
+      parts.push(`— ${element.href}`)
+    }
     if (element.rect) {
       parts.push(
         `@${element.rect.x},${element.rect.y} ${element.rect.width}x${element.rect.height}`,
       )
     }
-    if (element.offscreen) parts.push("(offscreen)")
+    if (element.offscreen) {
+      parts.push("(offscreen)")
+    }
     return parts.join(" ")
   })
   const countLine =
@@ -118,7 +140,9 @@ export const buildObservedContent = (
   summary: string,
   observation: ObservationPayload | undefined,
 ): ToolContentPart[] => {
-  if (!observation) return [{ type: "text", text: summary }]
+  if (!observation) {
+    return [{ type: "text", text: summary }]
+  }
   if (observation.kind === "snapshot") {
     return [{ type: "text", text: `${summary}\n\n${formatSnapshot(observation)}` }]
   }

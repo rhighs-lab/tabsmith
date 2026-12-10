@@ -88,14 +88,20 @@ function resolveKeySpec(rawKey, modifiers) {
 
 export function parseKeyChord(input) {
   const raw = String(input ?? "").trim()
-  if (!raw) throw new Error("key is required")
+  if (!raw) {
+    throw new Error("key is required")
+  }
   const tokens = raw === "+" ? ["+"] : raw.split("+").filter(Boolean)
-  if (tokens.length === 0) throw new Error("key is required")
+  if (tokens.length === 0) {
+    throw new Error("key is required")
+  }
   const keyToken = tokens[tokens.length - 1]
   let modifiers = 0
   for (let i = 0; i < tokens.length - 1; i += 1) {
     const bit = MODIFIER_BITS[tokens[i].toLowerCase()]
-    if (!bit) throw new Error(`unsupported modifier: ${tokens[i]}`)
+    if (!bit) {
+      throw new Error(`unsupported modifier: ${tokens[i]}`)
+    }
     modifiers |= bit
   }
   const spec = resolveKeySpec(keyToken, modifiers)
@@ -125,7 +131,9 @@ export async function dispatchKeyChord(tabId, chord, repeat = 1) {
       nativeVirtualKeyCode: parsed.windowsVirtualKeyCode,
       modifiers: parsed.modifiers,
     })
-    if (i + 1 < count) await delay(15)
+    if (i + 1 < count) {
+      await delay(15)
+    }
   }
   return parsed
 }

@@ -60,7 +60,9 @@ export async function handlePairApproval<TSocket>(
   let decision: string | undefined
   if (request.method === "POST") {
     const form = await request.formData().catch(() => undefined)
-    if (!form) return new Response("bad request", { status: 400 })
+    if (!form) {
+      return new Response("bad request", { status: 400 })
+    }
     presented = String(form.get("token") ?? "")
     decision = String(form.get("decision") ?? "")
   }
@@ -86,7 +88,9 @@ export async function handlePairApproval<TSocket>(
     )
   }
 
-  if (decision !== "allow") return new Response("bad request", { status: 400 })
+  if (decision !== "allow") {
+    return new Response("bad request", { status: 400 })
+  }
 
   await context.issueToken(entry.socket)
   context.approvals.delete(id)

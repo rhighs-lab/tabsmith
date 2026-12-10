@@ -1,7 +1,14 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.6.4/schema.json",
+  "root": true,
+  "vcs": {
+    "enabled": true,
+    "clientKind": "git",
+    "useIgnoreFile": true
+  },
   "files": {
-    "includes": ["src/**/*.ts", "test/**/*.ts", "scripts/**/*.ts", "package.json", "tsconfig.json"]
+    "includes": ["**", "!!**/*.md", "!!**/*.svg", "!!**/*.yaml", "!!**/*.yml", "!!**/dist"],
+    "ignoreUnknown": true
   },
   "formatter": {
     "enabled": true,
@@ -13,12 +20,17 @@
     "enabled": true,
     "rules": {
       "preset": "recommended",
+      "style": {
+        "noNonNullAssertion": "error",
+        "useBlockStatements": "error",
+        "useSingleVarDeclarator": "error"
+      },
       "suspicious": {
         "noExplicitAny": "error"
       },
-      "correctness": {},
-      "style": {
-        "noNonNullAssertion": "error"
+      "correctness": {
+        "noUnusedImports": "error",
+        "noUnusedVariables": "error"
       }
     }
   },
@@ -27,6 +39,14 @@
       "quoteStyle": "double",
       "semicolons": "asNeeded",
       "trailingCommas": "all"
+    }
+  },
+  "assist": {
+    "enabled": true,
+    "actions": {
+      "source": {
+        "organizeImports": "on"
+      }
     }
   }
 }

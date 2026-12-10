@@ -30,7 +30,9 @@ afterEach(async () => {
       void error
     }
   }
-  for (const bridge of bridges.splice(0)) await bridge.stop()
+  for (const bridge of bridges.splice(0)) {
+    await bridge.stop()
+  }
 })
 
 async function start(options: Partial<Parameters<typeof createBridge>[0]> = {}): Promise<Bridge> {
@@ -55,7 +57,9 @@ async function connect(port: number, origin = ORIGIN): Promise<Fake> {
     let parsed: Message
     try {
       const value: unknown = JSON.parse(String(event.data))
-      if (!isMessage(value)) return
+      if (!isMessage(value)) {
+        return
+      }
       parsed = value
     } catch {
       return
@@ -63,7 +67,9 @@ async function connect(port: number, origin = ORIGIN): Promise<Fake> {
     received.push(parsed)
     for (let index = waiters.length - 1; index >= 0; index -= 1) {
       const waiter = waiters[index]
-      if (!waiter) continue
+      if (!waiter) {
+        continue
+      }
       if (waiter.predicate(parsed)) {
         waiters.splice(index, 1)
         waiter.resolve(parsed)
@@ -120,7 +126,9 @@ const waitForExtension = async (
   predicate: (extension: NonNullable<Bridge["extension"]>) => boolean,
 ) => {
   for (let attempt = 0; attempt < 30; attempt += 1) {
-    if (bridge.extension && predicate(bridge.extension)) return
+    if (bridge.extension && predicate(bridge.extension)) {
+      return
+    }
     await Bun.sleep(10)
   }
   throw new Error("extension hello did not arrive")
@@ -172,7 +180,9 @@ describe("bridge", () => {
     fake.send({ t: "pair", code })
     const ok = await fake.waitFor((message) => message.t === "pair-ok")
 
-    if (typeof ok.token !== "string") throw new Error("pairing response did not include a token")
+    if (typeof ok.token !== "string") {
+      throw new Error("pairing response did not include a token")
+    }
     expect(ok.token.length).toBe(64)
     expect(issued).toEqual([ok.token])
     expect(bridge.paired).toBe(true)
@@ -189,7 +199,9 @@ describe("bridge", () => {
     expect(page.status).toBe(200)
     expect(await page.text()).toContain("Allow Tabsmith")
     const token = url.searchParams.get("token")
-    if (!token) throw new Error("pair URL has no token")
+    if (!token) {
+      throw new Error("pair URL has no token")
+    }
     const approved = await fetch(url, {
       method: "POST",
       body: new URLSearchParams({ token, decision: "allow" }),
@@ -358,8 +370,12 @@ describe("bridge", () => {
     const response = await rpc(bridge.port, control, { op: "status" })
     expect(response.status).toBe(200)
     const body: unknown = await response.json()
-    if (!isMessage(body)) throw new Error("status response was not an object")
-    if (!isMessage(body.result)) throw new Error("status result was not an object")
+    if (!isMessage(body)) {
+      throw new Error("status response was not an object")
+    }
+    if (!isMessage(body.result)) {
+      throw new Error("status result was not an object")
+    }
     expect(body.ok).toBe(true)
     expect(body.result.port).toBe(bridge.port)
     expect(body.result.connected).toBe(false)
@@ -369,8 +385,12 @@ describe("bridge", () => {
   test("issues pairing codes over the control rpc", async () => {
     const bridge = await start({ controlToken: control })
     const body: unknown = await (await rpc(bridge.port, control, { op: "pair" })).json()
-    if (!isMessage(body)) throw new Error("pair response was not an object")
-    if (!isMessage(body.result)) throw new Error("pair result was not an object")
+    if (!isMessage(body)) {
+      throw new Error("pair response was not an object")
+    }
+    if (!isMessage(body.result)) {
+      throw new Error("pair result was not an object")
+    }
     expect(body.ok).toBe(true)
     expect(body.result.code).toMatch(/^\d{6}$/)
     expect(body.result.expiresAt).toBeGreaterThan(Date.now())
@@ -389,7 +409,9 @@ describe("bridge", () => {
     fake.send({ t: "res", id: request.id, ok: true, result: [{ id: 7, title: "docs" }] })
 
     const body: unknown = await (await response).json()
-    if (!isMessage(body)) throw new Error("request response was not an object")
+    if (!isMessage(body)) {
+      throw new Error("request response was not an object")
+    }
     expect(body.ok).toBe(true)
     expect(body.result).toEqual([{ id: 7, title: "docs" }])
   })
@@ -409,7 +431,9 @@ describe("bridge", () => {
         params: { tabId: 7 },
       })
     ).json()
-    if (!isMessage(stale)) throw new Error("stale response was not an object")
+    if (!isMessage(stale)) {
+      throw new Error("stale response was not an object")
+    }
     expect(stale.ok).toBe(false)
     expect(String(stale.error)).toContain("missing page.screenshot")
 
@@ -429,7 +453,9 @@ describe("bridge", () => {
     expect(request.params).toEqual({ tabId: 7 })
     fake.send({ t: "res", id: request.id, ok: true, result: { tabId: 7, data: "cG5n" } })
     const body: unknown = await (await response).json()
-    if (!isMessage(body)) throw new Error("screenshot response was not an object")
+    if (!isMessage(body)) {
+      throw new Error("screenshot response was not an object")
+    }
     expect(body.result).toEqual({ tabId: 7, data: "cG5n" })
   })
 
@@ -450,7 +476,9 @@ describe("bridge", () => {
     fake.send({ t: "res", id: request.id, ok: false, error: "tabs unavailable" })
 
     const body: unknown = await (await response).json()
-    if (!isMessage(body)) throw new Error("error response was not an object")
+    if (!isMessage(body)) {
+      throw new Error("error response was not an object")
+    }
     expect(body.ok).toBe(false)
     expect(body.error).toBe("tabs unavailable")
   })
@@ -467,7 +495,9 @@ describe("bridge", () => {
     fake.send({ t: "res", id: request.id, ok: true, result: { reloading: true } })
 
     const body: unknown = await (await response).json()
-    if (!isMessage(body)) throw new Error("reload response was not an object")
+    if (!isMessage(body)) {
+      throw new Error("reload response was not an object")
+    }
     expect(body.ok).toBe(true)
     expect(body.result).toEqual({ reloading: true })
   })

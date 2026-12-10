@@ -106,8 +106,12 @@ export const dialog = async (
       const promptPart =
         result.promptText !== undefined ? ` with prompt ${JSON.stringify(result.promptText)}` : ""
       lines.push(`${verb} JavaScript dialog on tab [${result.tabId ?? "?"}]${promptPart}`)
-      if (result.dialog) lines.push(formatDialogLine(result.dialog))
-      if (result.nextDialog) lines.push(`next ${formatDialogLine(result.nextDialog)}`)
+      if (result.dialog) {
+        lines.push(formatDialogLine(result.dialog))
+      }
+      if (result.nextDialog) {
+        lines.push(`next ${formatDialogLine(result.nextDialog)}`)
+      }
     } else if (result.pending && result.dialog) {
       lines.push(`Tab [${result.tabId ?? "?"}] has a pending dialog:`)
       lines.push(formatDialogLine(result.dialog))
@@ -340,7 +344,9 @@ export const scroll = async (
     const lines = [
       `Scrolled${dirDesc}${targetDesc} on tab [${result.tabId ?? "?"}] to (${result.scrollX ?? 0}, ${result.scrollY ?? 0}) / max (${result.maxScrollX ?? 0}, ${result.maxScrollY ?? 0})`,
     ]
-    if (result.dialog) lines.push(formatDialogLine(result.dialog))
+    if (result.dialog) {
+      lines.push(formatDialogLine(result.dialog))
+    }
     return {
       content: buildObservedContent(lines.join("\n"), result.observation),
       metadata: { result },

@@ -40,8 +40,11 @@ const main = async () => {
 
   switch (command) {
     case "mcp":
-      if (flags.stdio === true) await startStdio()
-      else await startHttp()
+      if (flags.stdio === true) {
+        await startStdio()
+      } else {
+        await startHttp()
+      }
       return
     case "http":
       await startHttp()

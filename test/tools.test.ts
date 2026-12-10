@@ -78,10 +78,15 @@ describe("tools waitFor and cursor defaults", () => {
 
   test("navigate, snapshot, text, and screenshot forward waitFor", async () => {
     const { channel, calls } = makeChannel((method) => {
-      if (method === "page.navigate") return { tabId: 1, url: "https://example.com", loaded: true }
-      if (method === "page.snapshot")
+      if (method === "page.navigate") {
+        return { tabId: 1, url: "https://example.com", loaded: true }
+      }
+      if (method === "page.snapshot") {
         return { title: "T", url: "https://example.com", elements: [] }
-      if (method === "page.text") return { title: "T", url: "https://example.com", text: "ok" }
+      }
+      if (method === "page.text") {
+        return { title: "T", url: "https://example.com", text: "ok" }
+      }
       return { tabId: 1, data: "aGVsbG8=" }
     })
 
@@ -347,7 +352,9 @@ describe("tools waitFor and cursor defaults", () => {
 
   test("close forwards tabId, tabIds, all, and sessionId, and tabs renders ownership tags", async () => {
     const { channel, calls } = makeChannel((method) => {
-      if (method === "tabs.close") return { closed: [10, 11] }
+      if (method === "tabs.close") {
+        return { closed: [10, 11] }
+      }
       return [
         { id: 1, title: "Human", url: "https://human.example", active: true },
         { id: 10, title: "Mine", url: "https://mine.example", agent: true, owned: true },

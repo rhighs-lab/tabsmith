@@ -8,7 +8,9 @@ const withEnv = (key: string, value: string) => {
 }
 
 afterEach(() => {
-  for (const key of envKeys.splice(0)) delete process.env[key]
+  for (const key of envKeys.splice(0)) {
+    delete process.env[key]
+  }
 })
 
 describe("launchd service", () => {
@@ -40,8 +42,9 @@ describe("launchd service", () => {
     expect(xml).toContain("<string>/tmp/dir with space/tabsmith</string>")
     expect(xml).toContain("&amp;")
     expect(xml).toContain("&gt;")
-    for (const key of ["Label", "ProgramArguments", "EnvironmentVariables", "StandardErrorPath"])
+    for (const key of ["Label", "ProgramArguments", "EnvironmentVariables", "StandardErrorPath"]) {
       expect(xml).toContain(`<key>${key}</key>`)
+    }
   })
 
   test("a program overrides TABSMITH_* capture when given", () => {

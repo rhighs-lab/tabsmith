@@ -16,7 +16,9 @@ const resolveRoots = async (roots: readonly string[]): Promise<string[]> => {
 }
 
 const isInsideRoot = (candidate: string, root: string): boolean => {
-  if (candidate === root) return true
+  if (candidate === root) {
+    return true
+  }
   const prefix = root.endsWith(path.sep) ? root : `${root}${path.sep}`
   return candidate.startsWith(prefix)
 }
@@ -25,7 +27,9 @@ export async function validateUploadFiles(
   inputPaths: readonly string[],
   allowedDirs: readonly string[] = uploadAllowlist(),
 ): Promise<string[]> {
-  if (inputPaths.length === 0) throw new Error("upload needs at least one file path")
+  if (inputPaths.length === 0) {
+    throw new Error("upload needs at least one file path")
+  }
   const roots = await resolveRoots(allowedDirs)
   if (roots.length === 0) {
     throw new Error("no upload directories are allow-listed; set TABSMITH_UPLOAD_DIRS")
@@ -33,7 +37,9 @@ export async function validateUploadFiles(
   const validated: string[] = []
   for (const raw of inputPaths) {
     const trimmed = raw.trim()
-    if (!trimmed) throw new Error("upload file path cannot be empty")
+    if (!trimmed) {
+      throw new Error("upload file path cannot be empty")
+    }
     const abs = path.resolve(trimmed)
     const info = await stat(abs).catch(() => undefined)
     if (!info?.isFile()) {

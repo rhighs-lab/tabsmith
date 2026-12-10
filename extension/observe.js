@@ -3,9 +3,10 @@ import { settlePage, waitForLoad } from "./settle.js"
 
 export async function captureText(tabId, options = {}) {
   const current = await chrome.tabs.get(tabId).catch(() => null)
-  const rawMax = typeof options.maxChars === "number" && Number.isFinite(options.maxChars)
-    ? Math.round(options.maxChars)
-    : 12_000
+  const rawMax =
+    typeof options.maxChars === "number" && Number.isFinite(options.maxChars)
+      ? Math.round(options.maxChars)
+      : 12_000
   const maxChars = Math.max(100, Math.min(50_000, rawMax))
   const selector =
     typeof options.selector === "string" && options.selector.trim().length > 0
@@ -23,7 +24,9 @@ export async function captureText(tabId, options = {}) {
         return { text: full.slice(0, ${maxChars}), totalLength: full.length, truncated: full.length > ${maxChars} }
       })()`,
     )
-    if (found?.error) throw new Error(found.error)
+    if (found?.error) {
+      throw new Error(found.error)
+    }
   } else {
     found = await evaluate(
       tabId,
@@ -104,7 +107,9 @@ export async function captureSnapshot(tabId, options = {}) {
 }
 
 export async function observeTab(tabId, mode, options = {}) {
-  if (!mode || mode === "none") return undefined
+  if (!mode || mode === "none") {
+    return undefined
+  }
   if (mode !== "snapshot" && mode !== "text" && mode !== "screenshot") {
     throw new Error(`invalid observe mode: ${mode}`)
   }

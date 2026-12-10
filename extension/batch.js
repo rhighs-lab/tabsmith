@@ -70,8 +70,15 @@ async function runSingleStep(tab, step, options) {
       }
     }
     case "type": {
-      const text = typeof step.value === "string" ? step.value : typeof step.text === "string" ? step.text : null
-      if (text === null) throw new Error("type step needs value or text")
+      const text =
+        typeof step.value === "string"
+          ? step.value
+          : typeof step.text === "string"
+            ? step.text
+            : null
+      if (text === null) {
+        throw new Error("type step needs value or text")
+      }
       const targetFields = normalizeTargetFields(step, true)
       const hasTarget = Boolean(
         targetFields.ref ||
@@ -79,7 +86,9 @@ async function runSingleStep(tab, step, options) {
           targetFields.targetText ||
           targetFields.smartTarget,
       )
-      if (!hasTarget) throw new Error("type step needs ref, selector, targetText, or target")
+      if (!hasTarget) {
+        throw new Error("type step needs ref, selector, targetText, or target")
+      }
       const res = await pointerAction(tab, {
         ...targetFields,
         click: step.click !== false,
@@ -93,7 +102,9 @@ async function runSingleStep(tab, step, options) {
       }
     }
     case "key": {
-      if (typeof step.key !== "string" || !step.key.trim()) throw new Error("key step needs key")
+      if (typeof step.key !== "string" || !step.key.trim()) {
+        throw new Error("key step needs key")
+      }
       const targetFields = normalizeTargetFields(step, false)
       const res = await keyAction(tab, {
         ...targetFields,
@@ -177,12 +188,16 @@ async function runSingleStep(tab, step, options) {
 
 export async function runBatch(tab, params, navigateTab) {
   const steps = Array.isArray(params?.steps) ? params.steps : null
-  if (!steps || steps.length === 0) throw new Error("batch needs a non-empty steps array")
+  if (!steps || steps.length === 0) {
+    throw new Error("batch needs a non-empty steps array")
+  }
   if (steps.length > MAX_BATCH_STEPS) {
     throw new Error(`batch step count ${steps.length} exceeds limit of ${MAX_BATCH_STEPS}`)
   }
   const requestedTimeout =
-    typeof params?.timeoutMs === "number" && Number.isFinite(params.timeoutMs) && params.timeoutMs > 0
+    typeof params?.timeoutMs === "number" &&
+    Number.isFinite(params.timeoutMs) &&
+    params.timeoutMs > 0
       ? Math.round(params.timeoutMs)
       : DEFAULT_BATCH_TIMEOUT_MS
   const timeoutMs = Math.min(requestedTimeout, MAX_BATCH_TIMEOUT_MS)
@@ -261,7 +276,9 @@ export async function runBatch(tab, params, navigateTab) {
       }
     }
 
-    const observation = hasPendingDialog(tab.id) ? undefined : await observeTab(tab.id, params?.observe)
+    const observation = hasPendingDialog(tab.id)
+      ? undefined
+      : await observeTab(tab.id, params?.observe)
     return {
       tabId: tab.id,
       ok: true,
@@ -275,7 +292,9 @@ export async function runBatch(tab, params, navigateTab) {
 
 export async function runFill(tab, params, navigateTab) {
   const fields = Array.isArray(params?.fields) ? params.fields : null
-  if (!fields || fields.length === 0) throw new Error("fill needs a non-empty fields array")
+  if (!fields || fields.length === 0) {
+    throw new Error("fill needs a non-empty fields array")
+  }
   const steps = fields.map((field) => ({
     kind: "type",
     target: field?.target,

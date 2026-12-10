@@ -11,7 +11,9 @@ export type Storage = {
 
 const readStore = async (file: string): Promise<Store> => {
   const raw = await readFile(file, "utf8").catch(() => undefined)
-  if (raw === undefined) return {}
+  if (raw === undefined) {
+    return {}
+  }
   try {
     const parsed: unknown = JSON.parse(raw)
     return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)

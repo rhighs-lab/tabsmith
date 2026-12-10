@@ -1,9 +1,4 @@
-import {
-  clearDialogState,
-  hasPendingDialog,
-  onDialogClosed,
-  onDialogOpening,
-} from "./dialogs.js"
+import { clearDialogState, hasPendingDialog, onDialogClosed, onDialogOpening } from "./dialogs.js"
 import {
   clearTelemetry,
   recordConsoleApi,
@@ -28,7 +23,9 @@ export const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 export function setIdleDetachMs(ms) {
   if (typeof ms === "number" && Number.isFinite(ms) && ms >= 50) {
     idleDetachMs = Math.round(ms)
-    for (const tabId of attached) scheduleIdleDetach(tabId)
+    for (const tabId of attached) {
+      scheduleIdleDetach(tabId)
+    }
   }
 }
 
@@ -46,7 +43,9 @@ function clearIdleTimer(tabId) {
 
 export async function detachTab(tabId) {
   clearIdleTimer(tabId)
-  if (!attached.has(tabId)) return
+  if (!attached.has(tabId)) {
+    return
+  }
   attached.delete(tabId)
   inflightByTab.delete(tabId)
   try {
@@ -64,9 +63,15 @@ export async function detachAllTabs() {
 
 function scheduleIdleDetach(tabId) {
   clearIdleTimer(tabId)
-  if (!attached.has(tabId)) return
-  if ((activeOpsByTab.get(tabId) ?? 0) > 0) return
-  if (hasPendingDialog(tabId)) return
+  if (!attached.has(tabId)) {
+    return
+  }
+  if ((activeOpsByTab.get(tabId) ?? 0) > 0) {
+    return
+  }
+  if (hasPendingDialog(tabId)) {
+    return
+  }
   const timer = setTimeout(() => {
     idleTimersByTab.delete(tabId)
     if ((activeOpsByTab.get(tabId) ?? 0) === 0) {
@@ -115,10 +120,14 @@ export function clearInflight(tabId) {
 
 export function inflightCount(tabId) {
   const map = inflightByTab.get(tabId)
-  if (!map || map.size === 0) return 0
+  if (!map || map.size === 0) {
+    return 0
+  }
   const cutoff = Date.now() - MAX_REQUEST_AGE_MS
   for (const [id, started] of map) {
-    if (started < cutoff) map.delete(id)
+    if (started < cutoff) {
+      map.delete(id)
+    }
   }
   return map.size
 }
@@ -129,7 +138,9 @@ export function cdp(tabId, method, params = {}) {
 
 export async function ensureAttached(tabId) {
   clearIdleTimer(tabId)
-  if (attached.has(tabId)) return
+  if (attached.has(tabId)) {
+    return
+  }
   try {
     await chrome.debugger.attach({ tabId }, "1.3")
   } catch (error) {
@@ -143,7 +154,9 @@ export async function ensureAttached(tabId) {
   await cdp(tabId, "Runtime.enable", {}).catch(() => false)
   await cdp(tabId, "Network.enable", {}).catch(() => false)
   await cdp(tabId, "Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => false)
-  if ((activeOpsByTab.get(tabId) ?? 0) === 0) scheduleIdleDetach(tabId)
+  if ((activeOpsByTab.get(tabId) ?? 0) === 0) {
+    scheduleIdleDetach(tabId)
+  }
 }
 
 export async function evaluate(tabId, expression, awaitPromise = false) {
@@ -161,7 +174,9 @@ export async function evaluate(tabId, expression, awaitPromise = false) {
 
 export async function injectedScript(name) {
   const response = await fetch(chrome.runtime.getURL(`injected/${name}.js`), { cache: "no-store" })
-  if (!response.ok) throw new Error(`injected script ${name} failed (${response.status})`)
+  if (!response.ok) {
+    throw new Error(`injected script ${name} failed (${response.status})`)
+  }
   return response.text()
 }
 
@@ -171,7 +186,9 @@ export async function runInPage(tabId, name) {
 
 chrome.debugger.onEvent.addListener((source, method, params) => {
   const tabId = source.tabId
-  if (typeof tabId !== "number") return
+  if (typeof tabId !== "number") {
+    return
+  }
   if (method === "Runtime.consoleAPICalled") {
     recordConsoleApi(tabId, params)
     return

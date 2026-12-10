@@ -26,7 +26,9 @@ const cleanLabel = (source) => `String(${source}).split(" ").filter(Boolean).joi
 export function extractTarget(params) {
   const preferInput = Boolean(params?.preferInput)
   if (typeof params?.ref === "string") {
-    if (!REF_PATTERN.test(params.ref)) throw new Error("invalid ref — take a fresh snapshot")
+    if (!REF_PATTERN.test(params.ref)) {
+      throw new Error("invalid ref — take a fresh snapshot")
+    }
     return { ref: params.ref, preferInput }
   }
   if (typeof params?.selector === "string") {
@@ -141,7 +143,9 @@ export async function resolvePoint(tabId, params) {
     return { x: Math.round(params.x), y: Math.round(params.y), label: "coordinates", target: null }
   }
   const target = extractTarget(params)
-  if (!target) throw new Error("pointer needs x/y, a ref from snapshot, or a selector")
+  if (!target) {
+    throw new Error("pointer needs x/y, a ref from snapshot, or a selector")
+  }
   const finderExpr = await resolveExpression(target)
 
   const point = await evaluate(
@@ -193,12 +197,16 @@ export async function resolvePoint(tabId, params) {
     })()`,
     true,
   )
-  if (!point) throw new Error("target not found — take a fresh snapshot")
+  if (!point) {
+    throw new Error("target not found — take a fresh snapshot")
+  }
   return { ...point, target }
 }
 
 async function focusTarget(tabId, target) {
-  if (!target) return true
+  if (!target) {
+    return true
+  }
   const finderExpr = await resolveExpression(target)
   return Boolean(
     await evaluate(
@@ -264,7 +272,9 @@ async function readFieldValue(tabId, target) {
 }
 
 async function runWithOptionalClipboard(tabId, useClipboard, action) {
-  if (!useClipboard) return action()
+  if (!useClipboard) {
+    return action()
+  }
   return withClipboardLock(async () => {
     const currentTab = await chrome.tabs.get(tabId).catch(() => null)
     const [previousActive] = await chrome.tabs.query({
@@ -302,7 +312,9 @@ async function executePointerAction(tab, params) {
     const urlBefore = (await chrome.tabs.get(tabId).catch(() => tab))?.url ?? ""
 
     const cursorShown = useCursor ? await moveCursor(tabId, point.x, point.y, point.label) : false
-    if (cursorShown) await delay(420)
+    if (cursorShown) {
+      await delay(420)
+    }
     await cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y })
 
     const rawClickCount = typeof params?.clickCount === "number" ? Math.round(params.clickCount) : 1
@@ -337,7 +349,9 @@ async function executePointerAction(tab, params) {
     let dialogInterrupted = false
     if (shouldClick) {
       hitInfo = await checkHitAtPoint(tabId, point.x, point.y, point.target)
-      if (cursorShown) await rippleCursor(tabId, point.x, point.y)
+      if (cursorShown) {
+        await rippleCursor(tabId, point.x, point.y)
+      }
       for (let step = 1; step <= clickCount; step += 1) {
         const down = await raceWithPendingDialog(
           tabId,
@@ -368,12 +382,16 @@ async function executePointerAction(tab, params) {
           dialogInterrupted = true
           break
         }
-        if (step < clickCount) await delay(25)
+        if (step < clickCount) {
+          await delay(25)
+        }
       }
       clicked = true
       if (!dialogInterrupted) {
         await delay(useCursor ? 150 : 20)
-        if (!hasPendingDialog(tabId)) await waitForLoad(tabId)
+        if (!hasPendingDialog(tabId)) {
+          await waitForLoad(tabId)
+        }
       }
     }
 
@@ -386,23 +404,31 @@ async function executePointerAction(tab, params) {
         clicked,
         ...(clicked && clickCount > 1 ? { clickCount } : {}),
         target: point.label,
-        ...(hitInfo && typeof hitInfo.hitTarget === "boolean" ? { hitTarget: hitInfo.hitTarget } : {}),
-        ...(hitInfo && hitInfo.hitElement ? { hitElement: hitInfo.hitElement } : {}),
+        ...(hitInfo && typeof hitInfo.hitTarget === "boolean"
+          ? { hitTarget: hitInfo.hitTarget }
+          : {}),
+        ...(hitInfo?.hitElement ? { hitElement: hitInfo.hitElement } : {}),
         ...(dialog ? { dialog } : {}),
       }
     }
 
     let value
     if (params?.replace === true) {
-      if (!clicked && point.target) await focusTarget(tabId, point.target)
+      if (!clicked && point.target) {
+        await focusTarget(tabId, point.target)
+      }
       const selected = await selectElementContents(tabId, point.target)
-      if (selected) await dispatchKeyChord(tabId, "Backspace")
+      if (selected) {
+        await dispatchKeyChord(tabId, "Backspace")
+      }
       if (hasText && params.text.length > 0) {
         await cdp(tabId, "Input.insertText", { text: params.text })
       }
       value = await readFieldValue(tabId, point.target)
     } else if (hasText && params.text.length > 0) {
-      if (!clicked && point.target) await focusTarget(tabId, point.target)
+      if (!clicked && point.target) {
+        await focusTarget(tabId, point.target)
+      }
       await cdp(tabId, "Input.insertText", { text: params.text })
       value = await readFieldValue(tabId, point.target)
     }
@@ -425,8 +451,10 @@ async function executePointerAction(tab, params) {
       target: point.label,
       ...(typeof value === "string" ? { value } : {}),
       ...(clicked ? { urlChanged, url: urlAfter } : {}),
-      ...(hitInfo && typeof hitInfo.hitTarget === "boolean" ? { hitTarget: hitInfo.hitTarget } : {}),
-      ...(hitInfo && hitInfo.hitElement ? { hitElement: hitInfo.hitElement } : {}),
+      ...(hitInfo && typeof hitInfo.hitTarget === "boolean"
+        ? { hitTarget: hitInfo.hitTarget }
+        : {}),
+      ...(hitInfo?.hitElement ? { hitElement: hitInfo.hitElement } : {}),
       ...(dialog ? { dialog } : {}),
       ...(observation ? { observation } : {}),
     }
@@ -441,11 +469,16 @@ export async function keyAction(tab, params) {
     const target = extractTarget(params)
     if (target) {
       const focused = await focusTarget(tabId, target)
-      if (!focused) throw new Error("target not found — take a fresh snapshot")
+      if (!focused) {
+        throw new Error("target not found — take a fresh snapshot")
+      }
     }
     const urlBefore = (await chrome.tabs.get(tabId).catch(() => tab))?.url ?? ""
     const repeat = typeof params?.repeat === "number" ? params.repeat : 1
-    const dispatched = await raceWithPendingDialog(tabId, dispatchKeyChord(tabId, params?.key, repeat))
+    const dispatched = await raceWithPendingDialog(
+      tabId,
+      dispatchKeyChord(tabId, params?.key, repeat),
+    )
     if (dispatched.interrupted || hasPendingDialog(tabId)) {
       const dialog = currentDialogOutcome(tabId)
       return {
@@ -459,8 +492,12 @@ export async function keyAction(tab, params) {
     }
     const parsed = dispatched.value
     await delay(20)
-    if (!hasPendingDialog(tabId)) await waitForLoad(tabId)
-    if (params?.waitFor && !hasPendingDialog(tabId)) await waitForCondition(tabId, params.waitFor)
+    if (!hasPendingDialog(tabId)) {
+      await waitForLoad(tabId)
+    }
+    if (params?.waitFor && !hasPendingDialog(tabId)) {
+      await waitForCondition(tabId, params.waitFor)
+    }
     const dialog = currentDialogOutcome(tabId)
     const observation = dialog?.pending ? undefined : await observeTab(tabId, params?.observe)
     const urlAfter = (await chrome.tabs.get(tabId).catch(() => tab))?.url ?? urlBefore
@@ -480,8 +517,12 @@ export async function keyAction(tab, params) {
 
 export async function uploadAction(tab, params) {
   const tabId = tab.id
-  const files = Array.isArray(params?.files) ? params.files.filter((f) => typeof f === "string") : []
-  if (files.length === 0) throw new Error("upload needs at least one file path")
+  const files = Array.isArray(params?.files)
+    ? params.files.filter((f) => typeof f === "string")
+    : []
+  if (files.length === 0) {
+    throw new Error("upload needs at least one file path")
+  }
   await waitForLoad(tabId)
   await ensureAttached(tabId)
   const target = extractTarget(params) ?? { selector: 'input[type="file"]' }
@@ -501,18 +542,24 @@ export async function uploadAction(tab, params) {
     returnByValue: false,
   })
   const objectId = evaluated.result?.objectId
-  if (!objectId) throw new Error("file input not found — take a fresh snapshot or pass a selector")
+  if (!objectId) {
+    throw new Error("file input not found — take a fresh snapshot or pass a selector")
+  }
 
   try {
     const { nodeId } = await cdp(tabId, "DOM.requestNode", { objectId })
-    if (!nodeId) throw new Error("could not resolve file input DOM node")
+    if (!nodeId) {
+      throw new Error("could not resolve file input DOM node")
+    }
     await cdp(tabId, "DOM.setFileInputFiles", { nodeId, files })
   } finally {
     await cdp(tabId, "Runtime.releaseObject", { objectId }).catch(() => false)
   }
 
   await delay(30)
-  if (params?.waitFor) await waitForCondition(tabId, params.waitFor)
+  if (params?.waitFor) {
+    await waitForCondition(tabId, params.waitFor)
+  }
   const observation = await observeTab(tabId, params?.observe)
   return {
     tabId,
@@ -527,7 +574,9 @@ export async function copyElementValue(tab, params) {
   await waitForLoad(tabId)
   await ensureAttached(tabId)
   const target = extractTarget(params)
-  if (!target) throw new Error("copy needs a ref from snapshot or a selector")
+  if (!target) {
+    throw new Error("copy needs a ref from snapshot or a selector")
+  }
   const finderExpr = await resolveExpression(target)
   const found = await evaluate(
     tabId,
@@ -547,6 +596,8 @@ export async function copyElementValue(tab, params) {
       return { value: String(attr) }
     })()`,
   )
-  if (!found) throw new Error("target not found — take a fresh snapshot")
+  if (!found) {
+    throw new Error("target not found — take a fresh snapshot")
+  }
   return { tabId, value: found.value }
 }

@@ -13,7 +13,9 @@ const tempFile = async () => {
 }
 
 afterEach(async () => {
-  for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs.splice(0)) {
+    await rm(dir, { recursive: true, force: true })
+  }
 })
 
 describe("owner record", () => {
@@ -28,7 +30,9 @@ describe("owner record", () => {
     }
     await writeOwnerRecord(file, record)
     expect(await readOwnerRecord(file)).toEqual(record)
-    if (process.platform !== "win32") expect((await stat(file)).mode & 0o777).toBe(0o600)
+    if (process.platform !== "win32") {
+      expect((await stat(file)).mode & 0o777).toBe(0o600)
+    }
   })
 
   test("ignores missing and malformed records", async () => {

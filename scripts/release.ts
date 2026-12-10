@@ -6,7 +6,9 @@ const root = path.resolve(import.meta.dir, "..")
 
 const git = (...args: string[]): string => {
   const res = Bun.spawnSync(["git", ...args], { cwd: root, stderr: "pipe" })
-  if (res.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${res.stderr.toString().trim()}`)
+  if (res.exitCode !== 0) {
+    throw new Error(`git ${args.join(" ")}: ${res.stderr.toString().trim()}`)
+  }
   return res.stdout.toString().trim()
 }
 
@@ -19,10 +21,16 @@ const readJson = async (file: string): Promise<Record<string, unknown>> =>
 const main = async () => {
   const version = process.argv[2] ?? ""
   const match = SEMVER.exec(version)
-  if (!match) throw new Error("usage: bun run release <X.Y.Z | X.Y.Z-rc.N>")
+  if (!match) {
+    throw new Error("usage: bun run release <X.Y.Z | X.Y.Z-rc.N>")
+  }
   const tag = `v${version}`
-  if (git("status", "--porcelain")) throw new Error("commit or stash your changes first")
-  if (git("tag", "--list", tag)) throw new Error(`${tag} already exists`)
+  if (git("status", "--porcelain")) {
+    throw new Error("commit or stash your changes first")
+  }
+  if (git("tag", "--list", tag)) {
+    throw new Error(`${tag} already exists`)
+  }
 
   const pkg = await readJson("package.json")
   await writeJson("package.json", { ...pkg, version })
@@ -32,7 +40,9 @@ const main = async () => {
   const next: Record<string, unknown> = {}
   for (const [k, v] of Object.entries(rest)) {
     next[k] = k === "version" ? `${match[1]}.${match[2]}.${match[3]}` : v
-    if (k === "version") next.version_name = version
+    if (k === "version") {
+      next.version_name = version
+    }
   }
   await writeJson("extension/manifest.json", next)
 
@@ -40,8 +50,9 @@ const main = async () => {
     cwd: root,
     stderr: "inherit",
   })
-  if (cliff.exitCode !== 0)
+  if (cliff.exitCode !== 0) {
     throw new Error("git cliff failed; install it with: brew install git-cliff")
+  }
 
   git("add", "package.json", "extension/manifest.json", "CHANGELOG.md")
   git("commit", "-m", `chore(release): ${tag}`)

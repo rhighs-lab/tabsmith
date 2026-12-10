@@ -29,17 +29,25 @@ function networkBuffers(tabId) {
 }
 
 function formatRemoteArg(arg) {
-  if (!arg || typeof arg !== "object") return ""
+  if (!arg || typeof arg !== "object") {
+    return ""
+  }
   if (arg.value !== undefined) {
-    if (typeof arg.value === "string") return arg.value
+    if (typeof arg.value === "string") {
+      return arg.value
+    }
     try {
       return JSON.stringify(arg.value)
     } catch {
       return String(arg.value)
     }
   }
-  if (typeof arg.description === "string" && arg.description.length > 0) return arg.description
-  if (typeof arg.unserializableValue === "string") return arg.unserializableValue
+  if (typeof arg.description === "string" && arg.description.length > 0) {
+    return arg.description
+  }
+  if (typeof arg.unserializableValue === "string") {
+    return arg.unserializableValue
+  }
   return String(arg.type ?? "")
 }
 
@@ -74,9 +82,10 @@ export function recordConsoleApi(tabId, params) {
 
 export function recordException(tabId, params) {
   const detail = params?.exceptionDetails
-  const text = String(
-    detail?.exception?.description ?? detail?.text ?? "Uncaught exception",
-  ).slice(0, MAX_TEXT_LENGTH)
+  const text = String(detail?.exception?.description ?? detail?.text ?? "Uncaught exception").slice(
+    0,
+    MAX_TEXT_LENGTH,
+  )
   pushConsole(tabId, {
     level: "error",
     text,
@@ -91,7 +100,9 @@ export function recordException(tabId, params) {
 export function recordNetworkRequest(tabId, params) {
   const requestId = params?.requestId
   const rawUrl = String(params?.request?.url ?? "")
-  if (typeof requestId !== "string" || !rawUrl || rawUrl.startsWith("data:")) return
+  if (typeof requestId !== "string" || !rawUrl || rawUrl.startsWith("data:")) {
+    return
+  }
   const { list, index } = networkBuffers(tabId)
   const existing = index.get(requestId)
   if (existing) {
@@ -113,17 +124,23 @@ export function recordNetworkRequest(tabId, params) {
   index.set(requestId, entry)
   while (list.length > MAX_ENTRIES) {
     const evicted = list.shift()
-    if (evicted) index.delete(evicted.requestId)
+    if (evicted) {
+      index.delete(evicted.requestId)
+    }
   }
 }
 
 export function recordNetworkResponse(tabId, params) {
   const entry = networkIndexByTab.get(tabId)?.get(params?.requestId)
-  if (!entry) return
+  if (!entry) {
+    return
+  }
   const status = typeof params?.response?.status === "number" ? params.response.status : undefined
   if (status !== undefined) {
     entry.status = status
-    if (status >= 400) entry.failed = true
+    if (status >= 400) {
+      entry.failed = true
+    }
   }
   if (typeof params?.response?.statusText === "string" && params.response.statusText.length > 0) {
     entry.statusText = params.response.statusText
@@ -135,7 +152,9 @@ export function recordNetworkResponse(tabId, params) {
 
 export function recordNetworkFinished(tabId, params) {
   const entry = networkIndexByTab.get(tabId)?.get(params?.requestId)
-  if (!entry) return
+  if (!entry) {
+    return
+  }
   entry.durationMs = Math.max(0, Date.now() - entry.startedAt)
   if (typeof params?.encodedDataLength === "number" && params.encodedDataLength >= 0) {
     entry.bytes = Math.round(params.encodedDataLength)
@@ -144,7 +163,9 @@ export function recordNetworkFinished(tabId, params) {
 
 export function recordNetworkFailed(tabId, params) {
   const entry = networkIndexByTab.get(tabId)?.get(params?.requestId)
-  if (!entry) return
+  if (!entry) {
+    return
+  }
   entry.failed = true
   entry.durationMs = Math.max(0, Date.now() - entry.startedAt)
   entry.errorText = String(params?.errorText ?? "network error")
@@ -157,7 +178,9 @@ export function clearTelemetry(tabId) {
 }
 
 function clampLimit(raw) {
-  if (typeof raw !== "number" || !Number.isFinite(raw)) return DEFAULT_LIMIT
+  if (typeof raw !== "number" || !Number.isFinite(raw)) {
+    return DEFAULT_LIMIT
+  }
   return Math.max(1, Math.min(MAX_ENTRIES, Math.round(raw)))
 }
 
@@ -179,7 +202,9 @@ export function readConsole(tabId, options = {}) {
     }
     if (textFilter) {
       const hay = `${entry.text} ${entry.url ?? ""}`.toLowerCase()
-      if (!hay.includes(textFilter)) return false
+      if (!hay.includes(textFilter)) {
+        return false
+      }
     }
     return true
   })
@@ -220,12 +245,18 @@ export function readNetwork(tabId, options = {}) {
       ? options.urlFilter.trim().toLowerCase()
       : null
   const matched = all.filter((entry) => {
-    if (failedOnly && !entry.failed) return false
+    if (failedOnly && !entry.failed) {
+      return false
+    }
     if (statusMin !== null && (typeof entry.status !== "number" || entry.status < statusMin)) {
       return false
     }
-    if (types && !types.has(entry.type.toLowerCase())) return false
-    if (urlFilter && !entry.url.toLowerCase().includes(urlFilter)) return false
+    if (types && !types.has(entry.type.toLowerCase())) {
+      return false
+    }
+    if (urlFilter && !entry.url.toLowerCase().includes(urlFilter)) {
+      return false
+    }
     return true
   })
   const limit = clampLimit(options.limit)

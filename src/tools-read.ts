@@ -86,7 +86,9 @@ export const close = async (
       ...(input.all === true ? { all: true } : {}),
     })
     const closed = response.closed ?? []
-    if (closed.length === 0) return ok("No tabs closed.", { closed: [] })
+    if (closed.length === 0) {
+      return ok("No tabs closed.", { closed: [] })
+    }
     const ids = closed.map((id) => `[${id}]`).join(", ")
     return ok(`Closed ${closed.length} tab(s): ${ids}`, { closed })
   } catch (error) {
@@ -123,7 +125,9 @@ export const snapshot = async (
         requestTimeoutFor(options.waitFor),
       )
       const results = (raw.results ?? []).map((entry) => {
-        if (!entry.ok) return entry
+        if (!entry.ok) {
+          return entry
+        }
         const redacted = options.reveal === true ? entry : redactSnapshot(entry)
         return { ...entry, ...redacted }
       })
@@ -174,7 +178,9 @@ export const text = async (
         requestTimeoutFor(options.waitFor),
       )
       const results = (raw.results ?? []).map((entry) => {
-        if (!entry.ok) return entry
+        if (!entry.ok) {
+          return entry
+        }
         const redacted = options.reveal === true ? entry : redactTextPayload(entry)
         return { ...entry, ...redacted }
       })
@@ -256,7 +262,9 @@ export const screenshot = async (
       data?: string
       annotated?: boolean
     }>("page.screenshot", params, requestTimeoutFor(options.waitFor))
-    if (!result.data) return ok("Screenshot returned no data.", { tabId: result.tabId })
+    if (!result.data) {
+      return ok("Screenshot returned no data.", { tabId: result.tabId })
+    }
     const note = result.annotated ? " (annotated with snapshot refs)" : ""
     return {
       content: [

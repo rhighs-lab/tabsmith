@@ -5,14 +5,18 @@ function render(status) {
   lines.push(status.connected ? "Bridge: connected" : "Bridge: not connected")
   lines.push(`Paired: ${status.paired ? "yes" : "no"}`)
   lines.push(`Port: ${status.bridgePort}`)
-  if (status.error) lines.push(`Error: ${status.error}`)
+  if (status.error) {
+    lines.push(`Error: ${status.error}`)
+  }
   el("status").textContent = lines.join("\n")
 }
 
 async function refresh() {
   try {
     const status = await chrome.runtime.sendMessage({ type: "status" })
-    if (status) render(status)
+    if (status) {
+      render(status)
+    }
   } catch {
     el("status").textContent = "Background worker unavailable; try reopening the popup."
   }
@@ -23,8 +27,11 @@ el("connect").addEventListener("click", async () => {
   el("status").textContent = "Opening the approval page…"
   try {
     const response = await chrome.runtime.sendMessage({ type: "pair-request" })
-    if (response && response.ok === false) el("status").textContent = `Pairing failed: ${response.error}`
-    else el("status").textContent = "Approve Tabsmith in the tab that opened."
+    if (response && response.ok === false) {
+      el("status").textContent = `Pairing failed: ${response.error}`
+    } else {
+      el("status").textContent = "Approve Tabsmith in the tab that opened."
+    }
   } finally {
     el("connect").disabled = false
     setTimeout(refresh, 600)
@@ -35,7 +42,9 @@ el("pair").addEventListener("click", async () => {
   el("pair").disabled = true
   try {
     const response = await chrome.runtime.sendMessage({ type: "pair", code: el("code").value })
-    if (response && response.ok === false) el("status").textContent = `Pairing failed: ${response.error}`
+    if (response && response.ok === false) {
+      el("status").textContent = `Pairing failed: ${response.error}`
+    }
   } finally {
     el("pair").disabled = false
     setTimeout(refresh, 400)

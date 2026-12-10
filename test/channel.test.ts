@@ -31,7 +31,9 @@ const freePort = async () => {
   const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("probe") })
   const port = probe.port
   await probe.stop(true)
-  if (port === undefined) throw new Error("probe did not bind")
+  if (port === undefined) {
+    throw new Error("probe did not bind")
+  }
   return port
 }
 
@@ -55,12 +57,16 @@ const nextMessage = (socket: WebSocket, predicate: (message: Message) => boolean
       let parsed: Message
       try {
         const value: unknown = JSON.parse(String(event.data))
-        if (!isMessage(value)) return
+        if (!isMessage(value)) {
+          return
+        }
         parsed = value
       } catch {
         return
       }
-      if (!predicate(parsed)) return
+      if (!predicate(parsed)) {
+        return
+      }
       socket.removeEventListener("message", listener)
       resolve(parsed)
     }
@@ -68,8 +74,10 @@ const nextMessage = (socket: WebSocket, predicate: (message: Message) => boolean
   })
 
 const connectExtension = async (port: number, token: string) => {
-  // @ts-expect-error Bun accepts WebSocket headers at runtime.
-  const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers: { origin: ORIGIN } })
+  const socket = Reflect.construct(WebSocket, [
+    `ws://127.0.0.1:${port}/ws`,
+    { headers: { origin: ORIGIN } },
+  ]) as WebSocket
   sockets.push(socket)
   await new Promise<void>((resolve, reject) => {
     socket.addEventListener("open", () => resolve(), { once: true })
@@ -83,14 +91,16 @@ const connectExtension = async (port: number, token: string) => {
 
 afterEach(async () => {
   for (const socket of sockets.splice(0)) {
-    try {
+    if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) {
       socket.close()
-    } catch {
-      // Socket cleanup can race with the close event.
     }
   }
-  for (const created of channels.splice(0)) await created.stop()
-  for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true })
+  for (const created of channels.splice(0)) {
+    await created.stop()
+  }
+  for (const dir of dirs.splice(0)) {
+    await rm(dir, { recursive: true, force: true })
+  }
 })
 
 describe("channel", () => {
@@ -155,7 +165,9 @@ describe("channel", () => {
     const file = await tempFile()
     const blocker = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("busy") })
     const port = blocker.port
-    if (port === undefined) throw new Error("blocker did not bind")
+    if (port === undefined) {
+      throw new Error("blocker did not bind")
+    }
     try {
       const held = await channel({ port, stateFile: file, resolveMs: 600 })
       expect(held.mode).toBe("unavailable")

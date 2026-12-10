@@ -9,7 +9,9 @@ import * as browser from "../src/tools.ts"
 const dirs: string[] = []
 
 afterEach(async () => {
-  for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs.splice(0)) {
+    await rm(dir, { recursive: true, force: true })
+  }
 })
 
 const makeChannel = (
