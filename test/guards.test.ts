@@ -23,6 +23,7 @@ const tools = [
   "browser_snapshot",
   "browser_pointer",
   "browser_text",
+  "browser_copy",
   "browser_navigate",
   "browser_screenshot",
 ]

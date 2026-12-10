@@ -1,0 +1,126 @@
+import { VERSION } from "./config.ts"
+import type { ObserveMode, WaitForInput } from "./tools.ts"
+
+const BOOLEAN_FLAGS = new Set(["json", "click", "help", "stdio", "no-cursor", "reveal"])
+
+export type ParsedArgs = {
+  readonly flags: Readonly<Record<string, string | true>>
+  readonly positionals: readonly string[]
+}
+
+export const parseArgs = (argv: readonly string[]): ParsedArgs => {
+  const flags: Record<string, string | true> = {}
+  const positionals: string[] = []
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index] ?? ""
+    if (!arg.startsWith("--")) {
+      positionals.push(arg)
+      continue
+    }
+    const [name = "", inline] = arg.slice(2).split("=", 2)
+    if (inline !== undefined) {
+      flags[name] = inline
+      continue
+    }
+    const next = argv[index + 1]
+    if (!BOOLEAN_FLAGS.has(name) && next !== undefined && !next.startsWith("--")) {
+      flags[name] = next
+      index += 1
+      continue
+    }
+    flags[name] = true
+  }
+  return { flags, positionals }
+}
+
+export const numberFlag = (flags: ParsedArgs["flags"], name: string): number | undefined => {
+  const raw = flags[name]
+  if (raw === undefined || raw === true) return undefined
+  const value = Number(raw)
+  if (!Number.isInteger(value)) throw new Error(`--${name} must be an integer`)
+  return value
+}
+
+export const stringFlag = (flags: ParsedArgs["flags"], name: string): string | undefined => {
+  const raw = flags[name]
+  return raw === undefined || raw === true ? undefined : raw
+}
+
+export const waitForFlags = (flags: ParsedArgs["flags"]): WaitForInput | undefined => {
+  const selector = stringFlag(flags, "wait-selector")
+  const text = stringFlag(flags, "wait-text")
+  const url = stringFlag(flags, "wait-url")
+  const timeoutMs = numberFlag(flags, "wait-timeout")
+  if (selector === undefined && text === undefined && url === undefined) return undefined
+  return { selector, text, url, timeoutMs }
+}
+
+export const cursorFlag = (flags: ParsedArgs["flags"]): boolean | undefined => {
+  if (flags["no-cursor"] === true) return false
+  const raw = flags.cursor
+  if (raw === undefined) return undefined
+  if (raw === true) return true
+  const normalized = raw.trim().toLowerCase()
+  if (normalized === "false" || normalized === "0" || normalized === "off") return false
+  if (normalized === "true" || normalized === "1" || normalized === "on") return true
+  throw new Error("--cursor must be true or false")
+}
+
+export const observeFlag = (flags: ParsedArgs["flags"]): ObserveMode | undefined => {
+  const raw = stringFlag(flags, "observe")
+  if (raw === undefined) return undefined
+  if (raw === "none" || raw === "snapshot" || raw === "text" || raw === "screenshot") return raw
+  throw new Error("--observe must be none, snapshot, text, or screenshot")
+}
+
+export const usage = `tabsmith ${VERSION}
+
+Usage:
+  tabsmith mcp             Serve MCP over HTTP on 127.0.0.1 (default)
+  tabsmith mcp --stdio     Serve MCP on stdio instead
+  tabsmith http            Alias for "tabsmith mcp"
+  tabsmith stdio           Alias for "tabsmith mcp --stdio"
+  tabsmith pair            Print a pairing code and wait for Chrome
+  tabsmith status          Show bridge and extension state
+  tabsmith tabs            List open tabs
+  tabsmith open <url>      Open a URL in a new tab
+  tabsmith group [--tab n] Move a tab into the Tabsmith group
+  tabsmith snapshot [--tab n] [--reveal]
+                           List interactive elements with refs
+  tabsmith pointer (--ref e1 | --selector css | --x n --y n)
+                   [--click] [--text s] [--no-cursor] [--observe mode] [--tab n]
+                           Move, click, or type on the page
+  tabsmith text [--tab n] [--reveal]
+                           Read the visible page text
+  tabsmith copy (--ref e1 | --selector css) [--out file|-] [--tab n]
+                           Copy a raw element value/text to a 0600 file or stdout
+  tabsmith navigate <url> [--tab n] [--observe mode]
+                           Load a URL in an existing tab
+  tabsmith screenshot [--tab n] [--out file]
+                           Capture the tab as a PNG (default: ./tabsmith-<tab>-<time>.png)
+  tabsmith service [install|start|stop|restart|uninstall] [--json]
+                           Keep the HTTP server running under launchd (macOS)
+  tabsmith extension reload
+                           Reload the Chrome extension service worker
+  tabsmith extension-path  Print the unpacked Chrome extension path
+  tabsmith --help          Show this help
+
+Flags:
+  --json                   Print tool results as JSON on stdout
+  --out -                  Write screenshot PNG or copied value to stdout
+  --observe <mode>         Return snapshot, text, or screenshot after pointer/navigate
+  --reveal                 Do not redact secret-looking strings in snapshot/text
+  --wait-selector <css>    Wait until a CSS selector appears
+  --wait-text <text>       Wait until visible text appears
+  --wait-url <pattern>     Wait until the tab URL matches
+  --wait-timeout <ms>      Timeout for --wait-* flags (default 8000)
+
+Environment:
+  TABSMITH_PORT            Bridge port (default 47389)
+  TABSMITH_MCP_PORT        MCP HTTP port (default 47390)
+  TABSMITH_MCP_PATH        MCP HTTP path (default /mcp)
+  TABSMITH_CURSOR          Set to 0 or false to disable cursor animation by default
+  TABSMITH_DATA_DIR        State directory (default ~/.local/share/tabsmith)
+  TABSMITH_STATE_FILE      Owner record path override
+  TABSMITH_STORAGE_FILE    Token store path override
+`

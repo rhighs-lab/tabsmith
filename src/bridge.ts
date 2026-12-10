@@ -69,6 +69,7 @@ const FORWARDABLE = new Set([
   "page.text",
   "page.navigate",
   "page.screenshot",
+  "page.copy",
   "extension.reload",
 ])
 

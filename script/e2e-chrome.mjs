@@ -1,9 +1,10 @@
 import { spawn } from "node:child_process"
-import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { createBridge } from "../src/bridge.ts"
+import * as browser from "../src/tools.ts"
 
 const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 const PORT = Number(process.env.E2E_PORT ?? 47389)
@@ -70,6 +71,8 @@ class Cdp {
 }
 
 const profile = await mkdtemp(join(tmpdir(), "scb-e2e-"))
+const TEST_OAUTH_SECRET = ["GOCSPX", "LiveTestSecret1234567890"].join("-")
+
 const fixtureServer = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
@@ -187,6 +190,16 @@ const fixtureServer = Bun.serve({
         { headers: { "content-type": "text/html; charset=utf-8" } },
       )
     }
+    if (pathname === "/secrets") {
+      return new Response(
+        `<!doctype html><html><head><meta charset="utf-8"><title>OAuth Secret</title></head><body>
+          <input id="pw" type="password" value="UltraSecretPass!99" placeholder="Password" />
+          <code id="client-secret">${TEST_OAUTH_SECRET}</code>
+          <button id="copy-btn" aria-label="Copy to clipboard: ${TEST_OAUTH_SECRET}">Copy</button>
+        </body></html>`,
+        { headers: { "content-type": "text/html; charset=utf-8" } },
+      )
+    }
     return new Response("not found", { status: 404 })
   },
 })
@@ -241,9 +254,29 @@ try {
   const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true })
   await waitFor(
     async () =>
-      (await cdp.send("Runtime.evaluate", { expression: "document.readyState", returnByValue: true }, sessionId)).result
-        .value === "complete",
+      (
+        await cdp.send(
+          "Runtime.evaluate",
+          { expression: "document.readyState", returnByValue: true },
+          sessionId,
+        )
+      ).result.value === "complete",
     { label: "popup load" },
+  )
+  await waitFor(
+    async () => {
+      const res = await cdp.send(
+        "Runtime.evaluate",
+        {
+          expression: `chrome.runtime.sendMessage({ type: "status" }).catch(() => null)`,
+          awaitPromise: true,
+          returnByValue: true,
+        },
+        sessionId,
+      )
+      return Boolean(res.result?.value?.bridgePort)
+    },
+    { label: "service worker ready" },
   )
 
   if (bridge.port !== 47389) {
@@ -412,6 +445,50 @@ try {
     throw new Error(`expected mismatched click target: ${JSON.stringify(coveredClick)}`)
   }
   log(`covered click detection ok (${coveredClick.hitElement})`)
+
+  const toolChannel = {
+    mode: "owner",
+    status: async () => ({
+      mode: "owner",
+      port: bridge.port,
+      connected: bridge.connected,
+      paired: bridge.paired,
+      events: bridge.events,
+    }),
+    pair: async () => bridge.pair(),
+    request: (method, params, timeoutMs) => bridge.request(method, params, timeoutMs),
+    stop: async () => undefined,
+  }
+  await bridge.request("page.navigate", { tabId: tab.id, url: `${fixtureUrl}/secrets` })
+  const secretSnap = await browser.snapshot({ channel: toolChannel }, tab.id)
+  const snapJson = JSON.stringify(secretSnap)
+  if (snapJson.includes("UltraSecretPass!99")) {
+    throw new Error(`password input leaked into snapshot: ${snapJson}`)
+  }
+  if (snapJson.includes(TEST_OAUTH_SECRET)) {
+    throw new Error(`OAuth secret leaked into snapshot: ${snapJson}`)
+  }
+  const secretText = await browser.text({ channel: toolChannel }, tab.id)
+  if (
+    JSON.stringify(secretText).includes(TEST_OAUTH_SECRET) ||
+    !JSON.stringify(secretText).includes("GOCSPX-…[redacted]")
+  ) {
+    throw new Error(`OAuth secret was not redacted in browser.text: ${JSON.stringify(secretText)}`)
+  }
+  const secretFile = join(profile, "copied-secret.txt")
+  const copyRes = await browser.copy(
+    { channel: toolChannel },
+    { tabId: tab.id, selector: "#client-secret", out: secretFile },
+  )
+  if (JSON.stringify(copyRes).includes(TEST_OAUTH_SECRET)) {
+    throw new Error(`secret leaked into browser.copy output: ${JSON.stringify(copyRes)}`)
+  }
+  const copied = await readFile(secretFile, "utf8")
+  const copiedMode = (await stat(secretFile)).mode & 0o777
+  if (copied !== TEST_OAUTH_SECRET || copiedMode !== 0o600) {
+    throw new Error(`copied secret mismatch: len=${copied.length} mode=${copiedMode.toString(8)}`)
+  }
+  log("secret redaction, password omission, and 0600 browser_copy ok")
 
   console.log("\nE2E OK")
 } finally {

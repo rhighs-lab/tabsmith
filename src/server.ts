@@ -149,10 +149,15 @@ export const createMcpServer = (state: browser.ToolState): McpServer => {
           .optional()
           .describe("Tab id. Defaults to the last agent tab, then the active tab."),
         waitFor: waitForSchema,
+        reveal: z
+          .boolean()
+          .optional()
+          .describe("Set true to opt out of secret redaction in snapshot labels."),
       },
       annotations: { readOnlyHint: true },
     },
-    async ({ tabId, waitFor }) => asResult(await browser.snapshot(state, tabId, { waitFor })),
+    async ({ tabId, waitFor, reveal }) =>
+      asResult(await browser.snapshot(state, tabId, { waitFor, reveal })),
   )
 
   server.registerTool(
@@ -179,6 +184,10 @@ export const createMcpServer = (state: browser.ToolState): McpServer => {
           .describe("Show animated cursor overlay (false skips animation delay)."),
         waitFor: waitForSchema,
         observe: observeSchema,
+        reveal: z
+          .boolean()
+          .optional()
+          .describe("Set true to opt out of secret redaction in returned observations."),
       },
     },
     async (input) => asResult(await browser.pointer(state, input)),
@@ -196,10 +205,36 @@ export const createMcpServer = (state: browser.ToolState): McpServer => {
           .optional()
           .describe("Tab id. Defaults to the last agent tab, then the active tab."),
         waitFor: waitForSchema,
+        reveal: z
+          .boolean()
+          .optional()
+          .describe("Set true to opt out of secret redaction in page text."),
       },
       annotations: { readOnlyHint: true },
     },
-    async ({ tabId, waitFor }) => asResult(await browser.text(state, tabId, { waitFor })),
+    async ({ tabId, waitFor, reveal }) =>
+      asResult(await browser.text(state, tabId, { waitFor, reveal })),
+  )
+
+  server.registerTool(
+    "browser_copy",
+    {
+      title: "Copy value to local file",
+      description:
+        "Read the raw value or text of one ref or selector and write it directly to a local file with mode 0600, returning only its length so secrets stay out of tool output.",
+      inputSchema: {
+        tabId: z
+          .number()
+          .int()
+          .optional()
+          .describe("Tab id. Defaults to the last agent tab, then the active tab."),
+        ref: z.string().optional().describe('Element ref from browser_snapshot, like "e3".'),
+        selector: z.string().optional().describe("CSS selector to target."),
+        out: z.string().describe("Local file path to write the raw value to (mode 0600)."),
+      },
+    },
+    async ({ tabId, ref, selector, out }) =>
+      asResult(await browser.copy(state, { tabId, ref, selector, out })),
   )
 
   server.registerTool(
@@ -216,10 +251,14 @@ export const createMcpServer = (state: browser.ToolState): McpServer => {
         url: z.string().describe("URL to load. Bare domains are prefixed with https://."),
         waitFor: waitForSchema,
         observe: observeSchema,
+        reveal: z
+          .boolean()
+          .optional()
+          .describe("Set true to opt out of secret redaction in returned observations."),
       },
     },
-    async ({ tabId, url, waitFor, observe }) =>
-      asResult(await browser.navigate(state, tabId, url, { waitFor, observe })),
+    async ({ tabId, url, waitFor, observe, reveal }) =>
+      asResult(await browser.navigate(state, tabId, url, { waitFor, observe, reveal })),
   )
 
   server.registerTool(

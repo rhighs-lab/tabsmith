@@ -1,3 +1,6 @@
+import { chmod, mkdir, writeFile } from "node:fs/promises"
+import path from "node:path"
+import { bestEffort } from "./best-effort.ts"
 import { isStaleExtension } from "./bridge.ts"
 import type { PromiseBrowserChannel } from "./channel.ts"
 import { defaultCursor } from "./config.ts"
@@ -9,6 +12,7 @@ import {
   type SnapshotPayload,
   type ToolContentPart,
 } from "./format.ts"
+import { redactObservation, redactSecrets, redactSnapshot, redactTextPayload } from "./redact.ts"
 
 export type ObserveMode = "none" | "snapshot" | "text" | "screenshot"
 
@@ -158,14 +162,18 @@ export const group = async (state: ToolState, tabId: number | undefined): Promis
 export const snapshot = async (
   state: ToolState,
   tabId: number | undefined,
-  options: { readonly waitFor?: WaitForInput | undefined } = {},
+  options: {
+    readonly waitFor?: WaitForInput | undefined
+    readonly reveal?: boolean | undefined
+  } = {},
 ): Promise<ToolResult> => {
   try {
-    const result = await state.channel.request<SnapshotPayload>(
+    const raw = await state.channel.request<SnapshotPayload>(
       "page.snapshot",
       { tabId, ...(options.waitFor === undefined ? {} : { waitFor: options.waitFor }) },
       requestTimeoutFor(options.waitFor),
     )
+    const result = options.reveal === true ? raw : redactSnapshot(raw)
     return ok(formatSnapshot(result), { ...result })
   } catch (error) {
     return fail(`Cannot snapshot the page: ${describe(error)}`, error)
@@ -185,6 +193,7 @@ export const pointer = async (
     cursor?: boolean | undefined
     waitFor?: WaitForInput | undefined
     observe?: ObserveMode | undefined
+    reveal?: boolean | undefined
   },
 ): Promise<ToolResult> => {
   try {
@@ -192,7 +201,7 @@ export const pointer = async (
       ...input,
       cursor: input.cursor ?? defaultCursor(),
     }
-    const result = await state.channel.request<{
+    const raw = await state.channel.request<{
       tabId?: number
       x?: number
       y?: number
@@ -204,6 +213,17 @@ export const pointer = async (
       hitElement?: string
       observation?: ObservationPayload
     }>("page.pointer", payload, requestTimeoutFor(input.waitFor))
+    const reveal = input.reveal === true
+    const result = reveal
+      ? raw
+      : {
+          ...raw,
+          ...(raw.target === undefined ? {} : { target: redactSecrets(raw.target) }),
+          ...(raw.hitElement === undefined ? {} : { hitElement: redactSecrets(raw.hitElement) }),
+          ...(raw.observation === undefined
+            ? {}
+            : { observation: redactObservation(raw.observation) }),
+        }
     const action = result.clicked ? "Clicked" : "Moved the pointer to"
     const target = result.target ? ` — ${result.target}` : ""
     const lines = [`${action} (${result.x}, ${result.y}) on tab [${result.tabId ?? "?"}]${target}`]
@@ -227,10 +247,13 @@ export const pointer = async (
 export const text = async (
   state: ToolState,
   tabId: number | undefined,
-  options: { readonly waitFor?: WaitForInput | undefined } = {},
+  options: {
+    readonly waitFor?: WaitForInput | undefined
+    readonly reveal?: boolean | undefined
+  } = {},
 ): Promise<ToolResult> => {
   try {
-    const result = await state.channel.request<{ title?: string; url?: string; text?: string }>(
+    const raw = await state.channel.request<{ title?: string; url?: string; text?: string }>(
       "page.text",
       {
         tabId,
@@ -238,6 +261,7 @@ export const text = async (
       },
       requestTimeoutFor(options.waitFor),
     )
+    const result = options.reveal === true ? raw : redactTextPayload(raw)
     const body = (result.text ?? "").trim()
     return ok(formatText(result), {
       title: result.title,
@@ -256,10 +280,11 @@ export const navigate = async (
   options: {
     readonly waitFor?: WaitForInput | undefined
     readonly observe?: ObserveMode | undefined
+    readonly reveal?: boolean | undefined
   } = {},
 ): Promise<ToolResult> => {
   try {
-    const result = await state.channel.request<{
+    const raw = await state.channel.request<{
       tabId?: number
       url?: string
       loaded?: boolean
@@ -275,6 +300,10 @@ export const navigate = async (
       },
       requestTimeoutFor(options.waitFor),
     )
+    const result =
+      options.reveal === true || raw.observation === undefined
+        ? raw
+        : { ...raw, observation: redactObservation(raw.observation) }
     const suffix = result.loaded === false ? " (still loading)" : ""
     const summary = `Navigated tab [${result.tabId ?? "?"}] to ${result.url ?? url ?? "?"}${suffix}`
     return {
@@ -283,6 +312,56 @@ export const navigate = async (
     }
   } catch (error) {
     return fail(`Cannot navigate: ${describe(error)}`, error)
+  }
+}
+
+export const copyRaw = async (
+  state: ToolState,
+  input: {
+    readonly tabId?: number | undefined
+    readonly ref?: string | undefined
+    readonly selector?: string | undefined
+  },
+): Promise<{ readonly tabId?: number; readonly value: string }> => {
+  const result = await state.channel.request<{ tabId?: number; value?: string }>("page.copy", input)
+  return {
+    ...(result.tabId === undefined ? {} : { tabId: result.tabId }),
+    value: result.value ?? "",
+  }
+}
+
+export const copy = async (
+  state: ToolState,
+  input: {
+    readonly tabId?: number | undefined
+    readonly ref?: string | undefined
+    readonly selector?: string | undefined
+    readonly out: string
+  },
+): Promise<ToolResult> => {
+  try {
+    const trimmed = input.out.trim()
+    if (!trimmed)
+      return ok("Cannot copy value: destination file path is required.", {
+        error: "destination file path is required",
+      })
+    const fetched = await copyRaw(state, {
+      tabId: input.tabId,
+      ref: input.ref,
+      selector: input.selector,
+    })
+    const target = path.resolve(trimmed)
+    await mkdir(path.dirname(target), { recursive: true })
+    await writeFile(target, fetched.value, { mode: 0o600 })
+    await bestEffort("tightening copied secret file permissions", () => chmod(target, 0o600))
+    const bytes = Buffer.byteLength(fetched.value, "utf8")
+    const length = fetched.value.length
+    return ok(
+      `Copied ${bytes} byte(s) (${length} char(s)) from tab [${fetched.tabId ?? "?"}] to ${target} (mode 0600)`,
+      { tabId: fetched.tabId, path: target, length, bytes },
+    )
+  } catch (error) {
+    return fail(`Cannot copy value: ${describe(error)}`, error)
   }
 }
 

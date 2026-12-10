@@ -233,7 +233,9 @@ async function checkHitAtPoint(tabId, x, y, finder) {
       if (!node || node.nodeType !== 1) return null
       const tag = node.tagName.toLowerCase()
       const id = node.id ? "#" + node.id : ""
-      const label = String(node.innerText || node.value || node.getAttribute("aria-label") || "")
+      const isPassword = tag === "input" && String(node.type || "").toLowerCase() === "password"
+      const valueText = isPassword ? "" : node.value
+      const label = String(node.innerText || valueText || node.getAttribute("aria-label") || "")
         .trim()
         .split(/\\s+/)
         .join(" ")
@@ -356,16 +358,53 @@ async function resolvePoint(tabId, params) {
         await new Promise((resolve) => setTimeout(resolve, 60))
         rect = el.getBoundingClientRect()
       }
+      const isPassword =
+        el.tagName === "INPUT" && String(el.type || el.getAttribute("type") || "").toLowerCase() === "password"
       return {
         x: Math.round(rect.left + rect.width / 2),
         y: Math.round(rect.top + rect.height / 2),
-        label: ${cleanLabel('el.innerText || el.value || el.getAttribute("aria-label") || el.tagName || ""')},
+        label: ${cleanLabel('el.innerText || (isPassword ? "" : el.value) || el.getAttribute("aria-label") || el.getAttribute("placeholder") || el.tagName || ""')},
       }
     })()`,
     true,
   )
   if (!point) throw new Error("target not found — take a fresh snapshot")
   return { ...point, finder }
+}
+
+async function copyElementValue(params) {
+  const tab = await resolveTab(params?.tabId)
+  const tabId = tab.id
+  await waitForLoad(tabId)
+  await ensureAttached(tabId)
+  let finder
+  if (typeof params?.ref === "string") {
+    if (!REF_PATTERN.test(params.ref)) throw new Error("invalid ref — take a fresh snapshot")
+    finder = `document.querySelector('[data-tabsmith-ref="${params.ref}"]')`
+  } else if (typeof params?.selector === "string") {
+    finder = `document.querySelector(${JSON.stringify(params.selector)})`
+  } else {
+    throw new Error("copy needs a ref from snapshot or a selector")
+  }
+  const found = await evaluate(
+    tabId,
+    `(() => {
+      const el = ${finder}
+      if (!el) return null
+      const tag = el.tagName.toLowerCase()
+      if (tag === "input" || tag === "textarea" || tag === "select") {
+        return { value: String(el.value ?? "") }
+      }
+      const clip = el.getAttribute("data-clipboard-text")
+      if (clip !== null) return { value: String(clip) }
+      const text = String(el.innerText ?? el.textContent ?? "")
+      if (text.length > 0) return { value: text }
+      const attr = el.getAttribute("value") ?? el.getAttribute("aria-label") ?? ""
+      return { value: String(attr) }
+    })()`,
+  )
+  if (!found) throw new Error("target not found — take a fresh snapshot")
+  return { tabId, value: found.value }
 }
 
 async function snapshot(params) {
@@ -457,6 +496,8 @@ async function handleRequest(method, params) {
         ...(observation ? { observation } : {}),
       }
     }
+    case "page.copy":
+      return copyElementValue(params)
     case "page.screenshot": {
       const tab = await resolveTab(params?.tabId)
       await waitForLoad(tab.id)

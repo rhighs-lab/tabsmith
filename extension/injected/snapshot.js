@@ -1,5 +1,3 @@
-// Interactive-element snapshot, evaluated in a page via CDP Runtime.evaluate.
-// Assigns stable `data-tabsmith-ref` attributes (e1, e2, …) for follow-up pointer calls.
 ;(() => {
   const SELECTOR = [
     "a[href]",
@@ -36,19 +34,22 @@
     const ref = `e${index}`
     el.setAttribute("data-tabsmith-ref", ref)
 
+    const tag = el.tagName.toLowerCase()
+    const type = el.getAttribute("type")
+    const isPassword = tag === "input" && (type || el.type || "").toLowerCase() === "password"
+    const valueText = isPassword ? "" : el.value
     const entry = {
       ref,
-      tag: el.tagName.toLowerCase(),
+      tag,
       text: clean(
         el.innerText ||
-          el.value ||
+          valueText ||
           el.getAttribute("aria-label") ||
           el.getAttribute("placeholder") ||
           el.getAttribute("title") ||
           el.getAttribute("alt"),
       ),
     }
-    const type = el.getAttribute("type")
     if (type) entry.type = type
     if (el.href) entry.href = el.href
     if (rect.bottom < 0 || rect.top > innerHeight) entry.offscreen = true
