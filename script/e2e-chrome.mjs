@@ -200,6 +200,48 @@ const fixtureServer = Bun.serve({
         { headers: { "content-type": "text/html; charset=utf-8" } },
       )
     }
+    if (pathname === "/keys-upload") {
+      return new Response(
+        `<!doctype html><html><head><meta charset="utf-8"><title>Keys and Upload</title></head><body>
+          <form id="demo-form">
+            <input id="client-name" type="text" value="Stale Default Name" />
+            <div id="submit-status">not-submitted</div>
+          </form>
+          <input id="picker" type="text" placeholder="Typeahead" />
+          <div id="picked">none</div>
+          <button id="dbl-btn">Double Me</button>
+          <div id="dbl-out">0</div>
+          <input id="icon-input" type="file" accept="image/png" />
+          <div id="file-out">no-file</div>
+          <script>
+            document.getElementById("demo-form").addEventListener("submit", (e) => {
+              e.preventDefault()
+              document.getElementById("submit-status").textContent =
+                "submitted:" + document.getElementById("client-name").value
+            })
+            const options = ["app_mention", "message.channels", "reaction_added"]
+            let idx = -1
+            document.getElementById("picker").addEventListener("keydown", (e) => {
+              if (e.key === "ArrowDown") {
+                idx = Math.min(options.length - 1, idx + 1)
+                e.preventDefault()
+              } else if (e.key === "Enter" && idx >= 0) {
+                document.getElementById("picked").textContent = "picked:" + options[idx]
+                e.preventDefault()
+              }
+            })
+            document.getElementById("dbl-btn").addEventListener("dblclick", () => {
+              document.getElementById("dbl-out").textContent = "dbl-ok"
+            })
+            document.getElementById("icon-input").addEventListener("change", (e) => {
+              const f = e.target.files[0]
+              document.getElementById("file-out").textContent = f ? "file:" + f.name + ":" + f.size : "no-file"
+            })
+          </script>
+        </body></html>`,
+        { headers: { "content-type": "text/html; charset=utf-8" } },
+      )
+    }
     return new Response("not found", { status: 404 })
   },
 })
@@ -489,6 +531,55 @@ try {
     throw new Error(`copied secret mismatch: len=${copied.length} mode=${copiedMode.toString(8)}`)
   }
   log("secret redaction, password omission, and 0600 browser_copy ok")
+
+  await bridge.request("page.navigate", { tabId: tab.id, url: `${fixtureUrl}/keys-upload` })
+  const replaced = await bridge.request("page.pointer", {
+    tabId: tab.id,
+    selector: "#client-name",
+    click: true,
+    cursor: false,
+    replace: true,
+    text: "Clean OAuth App",
+  })
+  if (replaced.value !== "Clean OAuth App") {
+    throw new Error(`replace:true returned unexpected value: ${JSON.stringify(replaced)}`)
+  }
+  await bridge.request("page.key", { tabId: tab.id, key: "Enter" })
+  await bridge.request("page.pointer", {
+    tabId: tab.id,
+    selector: "#picker",
+    click: true,
+    cursor: false,
+  })
+  await bridge.request("page.key", { tabId: tab.id, key: "ArrowDown", repeat: 2 })
+  await bridge.request("page.key", { tabId: tab.id, key: "Enter" })
+  await bridge.request("page.pointer", {
+    tabId: tab.id,
+    selector: "#dbl-btn",
+    clickCount: 2,
+    cursor: false,
+  })
+  const iconPath = fileURLToPath(new URL("../extension/icons/icon-16.png", import.meta.url))
+  const uploadResult = await browser.upload(
+    { channel: toolChannel },
+    { tabId: tab.id, selector: "#icon-input", files: [iconPath] },
+  )
+  if (uploadResult.metadata.error) {
+    throw new Error(`upload failed: ${JSON.stringify(uploadResult)}`)
+  }
+  const kuText = await bridge.request("page.text", { tabId: tab.id })
+  const bodyText = String(kuText.text ?? "")
+  for (const expected of [
+    "submitted:Clean OAuth App",
+    "picked:message.channels",
+    "dbl-ok",
+    "file:icon-16.png:",
+  ]) {
+    if (!bodyText.includes(expected)) {
+      throw new Error(`keys/upload check missing "${expected}" in: ${bodyText}`)
+    }
+  }
+  log("replace-text, Enter submit, ArrowDown+Enter typeahead, double-click, and PNG upload ok")
 
   console.log("\nE2E OK")
 } finally {

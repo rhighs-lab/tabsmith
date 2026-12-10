@@ -66,6 +66,8 @@ const FORWARDABLE = new Set([
   "tabs.group",
   "page.snapshot",
   "page.pointer",
+  "page.key",
+  "page.upload",
   "page.text",
   "page.navigate",
   "page.screenshot",

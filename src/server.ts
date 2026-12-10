@@ -177,7 +177,18 @@ export const createMcpServer = (state: browser.ToolState): McpServer => {
         x: z.number().optional().describe("Viewport x coordinate."),
         y: z.number().optional().describe("Viewport y coordinate."),
         click: z.boolean().optional().describe("Dispatch a real click after moving."),
+        clickCount: z
+          .number()
+          .int()
+          .min(1)
+          .max(3)
+          .optional()
+          .describe("Click count: 1 (single), 2 (double), or 3 (triple click)."),
         text: z.string().optional().describe("Type this text after moving or clicking."),
+        replace: z
+          .boolean()
+          .optional()
+          .describe("Focus target, select all, clear old content, then insert text."),
         cursor: z
           .boolean()
           .optional()
@@ -191,6 +202,68 @@ export const createMcpServer = (state: browser.ToolState): McpServer => {
       },
     },
     async (input) => asResult(await browser.pointer(state, input)),
+  )
+
+  server.registerTool(
+    "browser_key",
+    {
+      title: "Press key or chord",
+      description:
+        "Dispatch a named keyboard key or modifier chord (Enter, Tab, Escape, Backspace, ArrowDown, Meta+A, Control+A, Shift+Tab) using real CDP keyboard events.",
+      inputSchema: {
+        tabId: z
+          .number()
+          .int()
+          .optional()
+          .describe("Tab id. Defaults to the last agent tab, then the active tab."),
+        key: z.string().describe('Key or chord to press, e.g. "Enter", "ArrowDown", "Meta+A".'),
+        repeat: z.number().int().min(1).max(20).optional().describe("Repeat count (default 1)."),
+        ref: z.string().optional().describe("Optional ref to focus before pressing the key."),
+        selector: z
+          .string()
+          .optional()
+          .describe("Optional CSS selector to focus before pressing the key."),
+        waitFor: waitForSchema,
+        observe: observeSchema,
+        reveal: z
+          .boolean()
+          .optional()
+          .describe("Set true to opt out of secret redaction in returned observations."),
+      },
+    },
+    async (input) => asResult(await browser.key(state, input)),
+  )
+
+  server.registerTool(
+    "browser_upload",
+    {
+      title: "Upload local files",
+      description:
+        "Attach one or more local files to a file input using CDP DOM.setFileInputFiles. Paths must live inside an allow-listed directory (TABSMITH_UPLOAD_DIRS, ~/Downloads, data/uploads, or cwd).",
+      inputSchema: {
+        tabId: z
+          .number()
+          .int()
+          .optional()
+          .describe("Tab id. Defaults to the last agent tab, then the active tab."),
+        ref: z.string().optional().describe("Element ref of the file input or its label."),
+        selector: z
+          .string()
+          .optional()
+          .describe('CSS selector for the file input (defaults to input[type="file"]).'),
+        files: z
+          .array(z.string().min(1))
+          .min(1)
+          .describe("Local file paths inside an allow-listed upload directory."),
+        waitFor: waitForSchema,
+        observe: observeSchema,
+        reveal: z
+          .boolean()
+          .optional()
+          .describe("Set true to opt out of secret redaction in returned observations."),
+      },
+    },
+    async (input) => asResult(await browser.upload(state, input)),
   )
 
   server.registerTool(

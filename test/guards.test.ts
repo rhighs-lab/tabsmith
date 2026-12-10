@@ -22,6 +22,8 @@ const tools = [
   "browser_group",
   "browser_snapshot",
   "browser_pointer",
+  "browser_key",
+  "browser_upload",
   "browser_text",
   "browser_copy",
   "browser_navigate",

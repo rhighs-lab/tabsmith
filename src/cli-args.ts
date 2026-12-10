@@ -1,7 +1,7 @@
 import { VERSION } from "./config.ts"
 import type { ObserveMode, WaitForInput } from "./tools.ts"
 
-const BOOLEAN_FLAGS = new Set(["json", "click", "help", "stdio", "no-cursor", "reveal"])
+const BOOLEAN_FLAGS = new Set(["json", "click", "replace", "help", "stdio", "no-cursor", "reveal"])
 
 export type ParsedArgs = {
   readonly flags: Readonly<Record<string, string | true>>
@@ -88,8 +88,13 @@ Usage:
   tabsmith snapshot [--tab n] [--reveal]
                            List interactive elements with refs
   tabsmith pointer (--ref e1 | --selector css | --x n --y n)
-                   [--click] [--text s] [--no-cursor] [--observe mode] [--tab n]
+                   [--click] [--click-count 2|3] [--text s] [--replace]
+                   [--no-cursor] [--observe mode] [--tab n]
                            Move, click, or type on the page
+  tabsmith key <key> [--repeat n] [--ref e1 | --selector css] [--observe mode] [--tab n]
+                           Press a named key or chord (Enter, ArrowDown, Meta+A)
+  tabsmith upload <file...> [--ref e1 | --selector css] [--observe mode] [--tab n]
+                           Attach allow-listed local file(s) to a file input
   tabsmith text [--tab n] [--reveal]
                            Read the visible page text
   tabsmith copy (--ref e1 | --selector css) [--out file|-] [--tab n]
@@ -120,6 +125,7 @@ Environment:
   TABSMITH_MCP_PORT        MCP HTTP port (default 47390)
   TABSMITH_MCP_PATH        MCP HTTP path (default /mcp)
   TABSMITH_CURSOR          Set to 0 or false to disable cursor animation by default
+  TABSMITH_UPLOAD_DIRS     Colon-separated allow-listed directories for upload
   TABSMITH_DATA_DIR        State directory (default ~/.local/share/tabsmith)
   TABSMITH_STATE_FILE      Owner record path override
   TABSMITH_STORAGE_FILE    Token store path override

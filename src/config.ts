@@ -67,3 +67,20 @@ export function extensionPath(): string {
   const checkout = path.resolve(import.meta.dir, "..", "extension")
   return existsSync(checkout) ? checkout : path.join(dataDir(), "extension")
 }
+
+export function uploadAllowlist(): string[] {
+  const override = process.env.TABSMITH_UPLOAD_DIRS
+  if (override !== undefined) {
+    return override
+      .split(path.delimiter)
+      .map((entry) => entry.trim())
+      .filter((entry) => entry.length > 0)
+  }
+  const home = path.resolve(os.homedir())
+  const roots = [path.join(dataDir(), "uploads"), path.join(home, "Downloads")]
+  const cwd = path.resolve(process.cwd())
+  if (cwd !== path.parse(cwd).root && cwd !== home) {
+    roots.push(cwd)
+  }
+  return roots
+}

@@ -322,8 +322,48 @@ const main = async () => {
           x,
           y,
           click: flags.click === true,
+          clickCount: numberFlag(flags, "click-count"),
           text: stringFlag(flags, "text"),
+          replace: flags.replace === true,
           cursor: cursorFlag(flags),
+          waitFor: waitForFlags(flags),
+          observe: observeFlag(flags),
+          reveal,
+        }),
+      )
+      return
+    }
+    case "key": {
+      const chord = positionals[0]
+      if (chord === undefined) {
+        process.exitCode = fail("key needs a key name or chord (e.g. Enter, ArrowDown, Meta+A)")
+        return
+      }
+      process.exitCode = await withObservedTool(json, flags, tabId, (state) =>
+        browser.key(state, {
+          tabId,
+          key: chord,
+          repeat: numberFlag(flags, "repeat"),
+          ref: stringFlag(flags, "ref"),
+          selector: stringFlag(flags, "selector"),
+          waitFor: waitForFlags(flags),
+          observe: observeFlag(flags),
+          reveal,
+        }),
+      )
+      return
+    }
+    case "upload": {
+      if (positionals.length === 0) {
+        process.exitCode = fail("upload needs at least one file path")
+        return
+      }
+      process.exitCode = await withObservedTool(json, flags, tabId, (state) =>
+        browser.upload(state, {
+          tabId,
+          ref: stringFlag(flags, "ref"),
+          selector: stringFlag(flags, "selector"),
+          files: positionals,
           waitFor: waitForFlags(flags),
           observe: observeFlag(flags),
           reveal,

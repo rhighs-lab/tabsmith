@@ -1,4 +1,5 @@
-import { attached, cdp, clearInflight, delay, ensureAttached, evaluate, runInPage } from "./cdp.js"
+import { copyElementValue, keyAction, pointerAction, uploadAction } from "./actions.js"
+import { attached, clearInflight, delay, ensureAttached } from "./cdp.js"
 import { captureScreenshot, captureSnapshot, captureText, observeTab } from "./observe.js"
 import {
   isSameDocumentNavigation,
@@ -11,7 +12,6 @@ import {
 const DEFAULT_PORT = 47389
 const RECONNECT_ALARM = "tabsmith-browser-reconnect"
 const GROUP_TITLE = "Tabsmith"
-const REF_PATTERN = /^e\d{1,4}$/
 
 let socket = null
 let pendingPairCode = null
@@ -204,209 +204,6 @@ async function ensureGroup(windowId, tabId) {
   return groupId
 }
 
-async function moveCursor(tabId, x, y, label) {
-  try {
-    await runInPage(tabId, "cursor")
-    await evaluate(
-      tabId,
-      `window.__tabsmithCursor && window.__tabsmithCursor.move(${x}, ${y}, ${JSON.stringify(label ?? "")})`,
-    )
-    return true
-  } catch {
-    return false
-  }
-}
-
-async function rippleCursor(tabId, x, y) {
-  try {
-    await evaluate(tabId, `window.__tabsmithCursor && window.__tabsmithCursor.ripple(${x}, ${y})`)
-  } catch {
-    return false
-  }
-  return true
-}
-
-async function checkHitAtPoint(tabId, x, y, finder) {
-  const expression = `(() => {
-    const hit = document.elementFromPoint(${x}, ${y})
-    const describe = (node) => {
-      if (!node || node.nodeType !== 1) return null
-      const tag = node.tagName.toLowerCase()
-      const id = node.id ? "#" + node.id : ""
-      const isPassword = tag === "input" && String(node.type || "").toLowerCase() === "password"
-      const valueText = isPassword ? "" : node.value
-      const label = String(node.innerText || valueText || node.getAttribute("aria-label") || "")
-        .trim()
-        .split(/\\s+/)
-        .join(" ")
-        .slice(0, 48)
-      return label ? tag + id + ' "' + label + '"' : tag + id
-    }
-    const hitElement = describe(hit)
-    if (!${finder ? "true" : "false"}) return { hitElement }
-    const el = ${finder ?? "null"}
-    if (!el) return { hitTarget: false, hitElement }
-    const matched = Boolean(
-      hit &&
-        (hit === el ||
-          el.contains(hit) ||
-          (hit.tagName === "LABEL" && hit.control === el)),
-    )
-    return { hitTarget: matched, hitElement }
-  })()`
-  try {
-    return await evaluate(tabId, expression)
-  } catch {
-    return null
-  }
-}
-
-async function pointer(params) {
-  const tab = await resolveTab(params?.tabId)
-  const tabId = tab.id
-  await ensureAttached(tabId)
-  const point = await resolvePoint(tabId, params)
-  const useCursor = params?.cursor !== false
-  const urlBefore = (await chrome.tabs.get(tabId).catch(() => tab))?.url ?? ""
-
-  const cursorShown = useCursor ? await moveCursor(tabId, point.x, point.y, point.label) : false
-  if (cursorShown) await delay(420)
-  await cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y })
-
-  let clicked = false
-  let hitInfo = null
-  if (params?.click) {
-    hitInfo = await checkHitAtPoint(tabId, point.x, point.y, point.finder)
-    if (cursorShown) await rippleCursor(tabId, point.x, point.y)
-    await cdp(tabId, "Input.dispatchMouseEvent", {
-      type: "mousePressed",
-      x: point.x,
-      y: point.y,
-      button: "left",
-      clickCount: 1,
-    })
-    await delay(useCursor ? 40 : 15)
-    await cdp(tabId, "Input.dispatchMouseEvent", {
-      type: "mouseReleased",
-      x: point.x,
-      y: point.y,
-      button: "left",
-      clickCount: 1,
-    })
-    clicked = true
-    await delay(useCursor ? 150 : 20)
-    await waitForLoad(tabId)
-  }
-
-  if (typeof params?.text === "string" && params.text.length > 0) {
-    await cdp(tabId, "Input.insertText", { text: params.text })
-  }
-
-  if (params?.waitFor) {
-    await waitForCondition(tabId, params.waitFor)
-  }
-
-  const observation = await observeTab(tabId, params?.observe)
-  const urlAfter = (await chrome.tabs.get(tabId).catch(() => tab))?.url ?? urlBefore
-  const urlChanged = clicked ? urlAfter !== urlBefore : undefined
-
-  return {
-    tabId,
-    x: point.x,
-    y: point.y,
-    clicked,
-    target: point.label,
-    ...(clicked ? { urlChanged, url: urlAfter } : {}),
-    ...(hitInfo && typeof hitInfo.hitTarget === "boolean" ? { hitTarget: hitInfo.hitTarget } : {}),
-    ...(hitInfo && hitInfo.hitElement ? { hitElement: hitInfo.hitElement } : {}),
-    ...(observation ? { observation } : {}),
-  }
-}
-
-const cleanLabel = (source) => `String(${source}).split(" ").filter(Boolean).join(" ").slice(0, 60)`
-
-async function resolvePoint(tabId, params) {
-  if (typeof params?.x === "number" && typeof params?.y === "number") {
-    return { x: Math.round(params.x), y: Math.round(params.y), label: "coordinates", finder: null }
-  }
-
-  let finder
-  if (typeof params?.ref === "string") {
-    if (!REF_PATTERN.test(params.ref)) throw new Error("invalid ref — take a fresh snapshot")
-    finder = `document.querySelector('[data-tabsmith-ref="${params.ref}"]')`
-  } else if (typeof params?.selector === "string") {
-    finder = `document.querySelector(${JSON.stringify(params.selector)})`
-  } else {
-    throw new Error("pointer needs x/y, a ref from snapshot, or a selector")
-  }
-
-  const point = await evaluate(
-    tabId,
-    `(async () => {
-      const el = ${finder}
-      if (!el) return null
-      let rect = el.getBoundingClientRect()
-      const inView =
-        rect.width > 0 &&
-        rect.height > 0 &&
-        rect.top >= 0 &&
-        rect.left >= 0 &&
-        rect.bottom <= window.innerHeight &&
-        rect.right <= window.innerWidth
-      if (!inView) {
-        el.scrollIntoView({ block: "center", inline: "center" })
-        await new Promise((resolve) => setTimeout(resolve, 60))
-        rect = el.getBoundingClientRect()
-      }
-      const isPassword =
-        el.tagName === "INPUT" && String(el.type || el.getAttribute("type") || "").toLowerCase() === "password"
-      return {
-        x: Math.round(rect.left + rect.width / 2),
-        y: Math.round(rect.top + rect.height / 2),
-        label: ${cleanLabel('el.innerText || (isPassword ? "" : el.value) || el.getAttribute("aria-label") || el.getAttribute("placeholder") || el.tagName || ""')},
-      }
-    })()`,
-    true,
-  )
-  if (!point) throw new Error("target not found — take a fresh snapshot")
-  return { ...point, finder }
-}
-
-async function copyElementValue(params) {
-  const tab = await resolveTab(params?.tabId)
-  const tabId = tab.id
-  await waitForLoad(tabId)
-  await ensureAttached(tabId)
-  let finder
-  if (typeof params?.ref === "string") {
-    if (!REF_PATTERN.test(params.ref)) throw new Error("invalid ref — take a fresh snapshot")
-    finder = `document.querySelector('[data-tabsmith-ref="${params.ref}"]')`
-  } else if (typeof params?.selector === "string") {
-    finder = `document.querySelector(${JSON.stringify(params.selector)})`
-  } else {
-    throw new Error("copy needs a ref from snapshot or a selector")
-  }
-  const found = await evaluate(
-    tabId,
-    `(() => {
-      const el = ${finder}
-      if (!el) return null
-      const tag = el.tagName.toLowerCase()
-      if (tag === "input" || tag === "textarea" || tag === "select") {
-        return { value: String(el.value ?? "") }
-      }
-      const clip = el.getAttribute("data-clipboard-text")
-      if (clip !== null) return { value: String(clip) }
-      const text = String(el.innerText ?? el.textContent ?? "")
-      if (text.length > 0) return { value: text }
-      const attr = el.getAttribute("value") ?? el.getAttribute("aria-label") ?? ""
-      return { value: String(attr) }
-    })()`,
-  )
-  if (!found) throw new Error("target not found — take a fresh snapshot")
-  return { tabId, value: found.value }
-}
-
 async function snapshot(params) {
   const tab = await resolveTab(params?.tabId)
   const tabId = tab.id
@@ -460,7 +257,11 @@ async function handleRequest(method, params) {
     case "page.snapshot":
       return snapshot(params)
     case "page.pointer":
-      return pointer(params)
+      return pointerAction(await resolveTab(params?.tabId), params)
+    case "page.key":
+      return keyAction(await resolveTab(params?.tabId), params)
+    case "page.upload":
+      return uploadAction(await resolveTab(params?.tabId), params)
     case "page.text": {
       const tab = await resolveTab(params?.tabId)
       await waitForLoad(tab.id)
@@ -497,7 +298,7 @@ async function handleRequest(method, params) {
       }
     }
     case "page.copy":
-      return copyElementValue(params)
+      return copyElementValue(await resolveTab(params?.tabId), params)
     case "page.screenshot": {
       const tab = await resolveTab(params?.tabId)
       await waitForLoad(tab.id)

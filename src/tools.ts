@@ -13,6 +13,7 @@ import {
   type ToolContentPart,
 } from "./format.ts"
 import { redactObservation, redactSecrets, redactSnapshot, redactTextPayload } from "./redact.ts"
+import { validateUploadFiles } from "./upload.ts"
 
 export type ObserveMode = "none" | "snapshot" | "text" | "screenshot"
 
@@ -189,7 +190,9 @@ export const pointer = async (
     x?: number | undefined
     y?: number | undefined
     click?: boolean | undefined
+    clickCount?: number | undefined
     text?: string | undefined
+    replace?: boolean | undefined
     cursor?: boolean | undefined
     waitFor?: WaitForInput | undefined
     observe?: ObserveMode | undefined
@@ -206,7 +209,9 @@ export const pointer = async (
       x?: number
       y?: number
       clicked?: boolean
+      clickCount?: number
       target?: string
+      value?: string
       urlChanged?: boolean
       url?: string
       hitTarget?: boolean
@@ -219,14 +224,24 @@ export const pointer = async (
       : {
           ...raw,
           ...(raw.target === undefined ? {} : { target: redactSecrets(raw.target) }),
+          ...(raw.value === undefined ? {} : { value: redactSecrets(raw.value) }),
           ...(raw.hitElement === undefined ? {} : { hitElement: redactSecrets(raw.hitElement) }),
           ...(raw.observation === undefined
             ? {}
             : { observation: redactObservation(raw.observation) }),
         }
-    const action = result.clicked ? "Clicked" : "Moved the pointer to"
+    const action = result.clicked
+      ? result.clickCount === 2
+        ? "Double-clicked"
+        : result.clickCount === 3
+          ? "Triple-clicked"
+          : "Clicked"
+      : "Moved the pointer to"
     const target = result.target ? ` — ${result.target}` : ""
     const lines = [`${action} (${result.x}, ${result.y}) on tab [${result.tabId ?? "?"}]${target}`]
+    if (result.value !== undefined) {
+      lines.push(`value: ${JSON.stringify(result.value)}`)
+    }
     if (result.clicked && result.urlChanged) {
       lines.push(`url changed: ${result.url ?? ""}`)
     }
@@ -241,6 +256,93 @@ export const pointer = async (
     }
   } catch (error) {
     return fail(`Cannot move the pointer: ${describe(error)}`, error)
+  }
+}
+
+export const key = async (
+  state: ToolState,
+  input: {
+    readonly tabId?: number | undefined
+    readonly key: string
+    readonly repeat?: number | undefined
+    readonly ref?: string | undefined
+    readonly selector?: string | undefined
+    readonly waitFor?: WaitForInput | undefined
+    readonly observe?: ObserveMode | undefined
+    readonly reveal?: boolean | undefined
+  },
+): Promise<ToolResult> => {
+  try {
+    const raw = await state.channel.request<{
+      tabId?: number
+      key?: string
+      code?: string
+      repeat?: number
+      urlChanged?: boolean
+      url?: string
+      observation?: ObservationPayload
+    }>("page.key", input, requestTimeoutFor(input.waitFor))
+    const result =
+      input.reveal === true || raw.observation === undefined
+        ? raw
+        : { ...raw, observation: redactObservation(raw.observation) }
+    const repeatSuffix = (result.repeat ?? 1) > 1 ? ` x${result.repeat}` : ""
+    const lines = [
+      `Pressed ${result.key ?? input.key}${repeatSuffix} on tab [${result.tabId ?? "?"}]`,
+    ]
+    if (result.urlChanged) lines.push(`url changed: ${result.url ?? ""}`)
+    return {
+      content: buildObservedContent(lines.join("\n"), result.observation),
+      metadata: { result },
+    }
+  } catch (error) {
+    return fail(`Cannot press key: ${describe(error)}`, error)
+  }
+}
+
+export const upload = async (
+  state: ToolState,
+  input: {
+    readonly tabId?: number | undefined
+    readonly ref?: string | undefined
+    readonly selector?: string | undefined
+    readonly files: readonly string[]
+    readonly waitFor?: WaitForInput | undefined
+    readonly observe?: ObserveMode | undefined
+    readonly reveal?: boolean | undefined
+  },
+): Promise<ToolResult> => {
+  try {
+    const files = await validateUploadFiles(input.files)
+    const raw = await state.channel.request<{
+      tabId?: number
+      files?: string[]
+      count?: number
+      observation?: ObservationPayload
+    }>(
+      "page.upload",
+      {
+        tabId: input.tabId,
+        ref: input.ref,
+        selector: input.selector,
+        files,
+        ...(input.waitFor === undefined ? {} : { waitFor: input.waitFor }),
+        ...(input.observe === undefined ? {} : { observe: input.observe }),
+      },
+      requestTimeoutFor(input.waitFor),
+    )
+    const result =
+      input.reveal === true || raw.observation === undefined
+        ? raw
+        : { ...raw, observation: redactObservation(raw.observation) }
+    const names = (result.files ?? []).join(", ")
+    const summary = `Uploaded ${result.count ?? files.length} file(s) (${names}) on tab [${result.tabId ?? "?"}]`
+    return {
+      content: buildObservedContent(summary, result.observation),
+      metadata: { result },
+    }
+  } catch (error) {
+    return fail(`Cannot upload file(s): ${describe(error)}`, error)
   }
 }
 
