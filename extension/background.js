@@ -2,6 +2,7 @@ import { copyElementValue, keyAction, pointerAction, uploadAction } from "./acti
 import { runBatch, runFill } from "./batch.js"
 import {
   attached,
+  cdp,
   clearInflight,
   delay,
   detachAllTabs,
@@ -9,6 +10,14 @@ import {
   getIdleDetachMs,
   setIdleDetachMs,
 } from "./cdp.js"
+import {
+  assertNoPendingDialog,
+  currentDialogOutcome,
+  hasPendingDialog,
+  raceWithPendingDialog,
+  runDialogAction,
+  withDialogPolicy,
+} from "./dialogs.js"
 import { captureScreenshot, captureSnapshot, captureText, observeTab } from "./observe.js"
 import {
   isSameDocumentNavigation,
@@ -219,30 +228,48 @@ async function navigateTab(tab, params) {
   const raw = String(params?.url ?? "").trim()
   if (!raw) throw new Error("navigate needs a url")
   const url = /^[a-z][a-z0-9+.-]*:/i.test(raw) ? raw : `https://${raw}`
-  await ensureAttached(tab.id).catch(() => false)
-  clearInflight(tab.id)
-  const sameDoc = isSameDocumentNavigation(tab.url ?? "", url)
-  const waitComplete =
-    sameDoc || (tab.url === url && url === "about:blank") ? null : waitForNextComplete(tab.id)
-  await chrome.tabs.update(tab.id, { url })
-  const loaded = waitComplete ? await waitComplete : true
-  await ensureAttached(tab.id)
-  const settled = await settlePage(tab.id, { maxWaitMs: 2500 })
-  if (params?.waitFor) await waitForCondition(tab.id, params.waitFor)
-  const observation = await observeTab(tab.id, params?.observe, { settle: false })
-  const updated = await chrome.tabs.get(tab.id).catch(() => tab)
-  return {
-    tabId: tab.id,
-    url: updated.url ?? url,
-    loaded,
-    settled,
-    ...(observation ? { observation } : {}),
-  }
+  return withDialogPolicy(tab.id, params?.dialog, params?.dialogPrompt, async () => {
+    await ensureAttached(tab.id).catch(() => false)
+    assertNoPendingDialog(tab.id)
+    clearInflight(tab.id)
+    const sameDoc = isSameDocumentNavigation(tab.url ?? "", url)
+    const waitComplete =
+      sameDoc || (tab.url === url && url === "about:blank") ? null : waitForNextComplete(tab.id)
+    await chrome.tabs.update(tab.id, { url })
+    const loadedOutcome = waitComplete ? await raceWithPendingDialog(tab.id, waitComplete) : { interrupted: false, value: true }
+    if (loadedOutcome.interrupted || hasPendingDialog(tab.id)) {
+      const dialog = currentDialogOutcome(tab.id)
+      const updated = await chrome.tabs.get(tab.id).catch(() => tab)
+      return {
+        tabId: tab.id,
+        url: updated.url ?? url,
+        loaded: false,
+        settled: false,
+        ...(dialog ? { dialog } : {}),
+      }
+    }
+    const loaded = Boolean(loadedOutcome.value)
+    await ensureAttached(tab.id)
+    const settled = await settlePage(tab.id, { maxWaitMs: 2500 })
+    if (params?.waitFor && !hasPendingDialog(tab.id)) await waitForCondition(tab.id, params.waitFor)
+    const dialog = currentDialogOutcome(tab.id)
+    const observation = dialog?.pending ? undefined : await observeTab(tab.id, params?.observe, { settle: false })
+    const updated = await chrome.tabs.get(tab.id).catch(() => tab)
+    return {
+      tabId: tab.id,
+      url: updated.url ?? url,
+      loaded,
+      settled,
+      ...(dialog ? { dialog } : {}),
+      ...(observation ? { observation } : {}),
+    }
+  })
 }
 
 async function snapshotOne(tabId, params) {
   await waitForLoad(tabId)
   await ensureAttached(tabId)
+  assertNoPendingDialog(tabId)
   if (params?.settle !== false) await settlePage(tabId, { maxWaitMs: 1500 })
   if (params?.waitFor) await waitForCondition(tabId, params.waitFor)
   return captureSnapshot(tabId, params ?? {})
@@ -251,6 +278,7 @@ async function snapshotOne(tabId, params) {
 async function textOne(tabId, params) {
   await waitForLoad(tabId)
   await ensureAttached(tabId)
+  assertNoPendingDialog(tabId)
   if (params?.settle !== false) await settlePage(tabId, { maxWaitMs: 1500 })
   if (params?.waitFor) await waitForCondition(tabId, params.waitFor)
   return captureText(tabId)
@@ -259,6 +287,7 @@ async function textOne(tabId, params) {
 async function screenshotOne(tabId, params) {
   await waitForLoad(tabId)
   await ensureAttached(tabId)
+  assertNoPendingDialog(tabId)
   if (params?.settle !== false) await settlePage(tabId, { maxWaitMs: 1500 })
   if (params?.waitFor) await waitForCondition(tabId, params.waitFor)
   return captureScreenshot(tabId, { annotate: params?.annotate === true })
@@ -353,6 +382,17 @@ async function handleRequest(method, params) {
       return withResolvedTab(params, (tab) => navigateTab(tab, params))
     case "page.copy":
       return withResolvedTab(params, (tab) => copyElementValue(tab, params))
+    case "page.dialog":
+      return withResolvedTab(params, (tab) =>
+        runDialogAction(tab, params, {
+          cdp,
+          delay,
+          ensureAttached,
+          waitForLoad,
+          waitForCondition,
+          observeTab,
+        }),
+      )
     case "page.screenshot":
       if (Array.isArray(params?.tabIds) && params.tabIds.length > 0) {
         return runAcrossTabs(params.tabIds, (tabId) => screenshotOne(tabId, params))

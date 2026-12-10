@@ -24,6 +24,7 @@ const tools = [
   "browser_snapshot",
   "browser_pointer",
   "browser_key",
+  "browser_dialog",
   "browser_upload",
   "browser_batch",
   "browser_fill",

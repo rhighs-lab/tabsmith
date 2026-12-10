@@ -1,5 +1,6 @@
 import { keyAction, pointerAction } from "./actions.js"
 import { ensureAttached } from "./cdp.js"
+import { assertNoPendingDialog, hasPendingDialog, withDialogPolicy } from "./dialogs.js"
 import { captureSnapshot, observeTab } from "./observe.js"
 import { settlePage, waitForCondition, waitForLoad } from "./settle.js"
 
@@ -54,6 +55,8 @@ async function runSingleStep(tab, step, options) {
         click: true,
         clickCount: step.clickCount,
         cursor: step.cursor ?? cursor,
+        dialog: step.dialog,
+        dialogPrompt: step.dialogPrompt,
       })
       return {
         x: res.x,
@@ -62,6 +65,7 @@ async function runSingleStep(tab, step, options) {
         ...(typeof res.urlChanged === "boolean" ? { urlChanged: res.urlChanged } : {}),
         ...(typeof res.hitTarget === "boolean" ? { hitTarget: res.hitTarget } : {}),
         ...(res.hitElement ? { hitElement: res.hitElement } : {}),
+        ...(res.dialog ? { dialog: res.dialog } : {}),
       }
     }
     case "type": {
@@ -94,11 +98,14 @@ async function runSingleStep(tab, step, options) {
         ...targetFields,
         key: step.key,
         repeat: step.repeat,
+        dialog: step.dialog,
+        dialogPrompt: step.dialogPrompt,
       })
       return {
         key: res.key,
         repeat: res.repeat,
         urlChanged: res.urlChanged,
+        ...(res.dialog ? { dialog: res.dialog } : {}),
       }
     }
     case "waitFor": {
@@ -121,8 +128,18 @@ async function runSingleStep(tab, step, options) {
       if (typeof step.url !== "string" || !step.url.trim()) {
         throw new Error("navigate step needs url")
       }
-      const res = await navigateTab(tab, { url: step.url, waitFor: step.waitFor })
-      return { url: res.url, loaded: res.loaded, settled: res.settled }
+      const res = await navigateTab(tab, {
+        url: step.url,
+        waitFor: step.waitFor,
+        dialog: step.dialog,
+        dialogPrompt: step.dialogPrompt,
+      })
+      return {
+        url: res.url,
+        loaded: res.loaded,
+        settled: res.settled,
+        ...(res.dialog ? { dialog: res.dialog } : {}),
+      }
     }
     case "snapshot": {
       await waitForLoad(tab.id)
@@ -154,58 +171,88 @@ export async function runBatch(tab, params, navigateTab) {
   const cursor = params?.cursor === true
   const deadline = Date.now() + timeoutMs
 
-  await ensureAttached(tab.id)
+  return withDialogPolicy(tab.id, params?.dialog, params?.dialogPrompt, async () => {
+    await ensureAttached(tab.id)
+    assertNoPendingDialog(tab.id)
 
-  const results = []
-  for (let index = 0; index < steps.length; index += 1) {
-    const step = steps[index]
-    const remainingMs = deadline - Date.now()
-    if (remainingMs <= 0) {
-      const reason = `batch timed out after ${timeoutMs}ms before step ${index}`
-      results.push({ index, kind: String(step?.kind ?? "unknown"), ok: false, error: reason })
-      const failMode = params?.observe && params.observe !== "none" ? params.observe : "snapshot"
-      const observation = await observeTab(tab.id, failMode, { settle: false }).catch(() => undefined)
-      return {
-        tabId: tab.id,
-        ok: false,
-        completed: index,
-        total: steps.length,
-        failedIndex: index,
-        error: reason,
-        steps: results,
-        ...(observation ? { observation } : {}),
+    const results = []
+    for (let index = 0; index < steps.length; index += 1) {
+      const step = steps[index]
+      const remainingMs = deadline - Date.now()
+      if (remainingMs <= 0) {
+        const reason = `batch timed out after ${timeoutMs}ms before step ${index}`
+        results.push({ index, kind: String(step?.kind ?? "unknown"), ok: false, error: reason })
+        const failMode = params?.observe && params.observe !== "none" ? params.observe : "snapshot"
+        const observation = hasPendingDialog(tab.id)
+          ? undefined
+          : await observeTab(tab.id, failMode, { settle: false }).catch(() => undefined)
+        return {
+          tabId: tab.id,
+          ok: false,
+          completed: index,
+          total: steps.length,
+          failedIndex: index,
+          error: reason,
+          steps: results,
+          ...(observation ? { observation } : {}),
+        }
+      }
+      try {
+        const outcome = await runSingleStep(tab, step, { cursor, remainingMs, navigateTab })
+        results.push({ index, kind: step.kind, ok: true, ...outcome })
+        if (outcome.dialog?.pending) {
+          if (index < steps.length - 1) {
+            const reason = `a JavaScript ${outcome.dialog.type} dialog opened at step ${index}: ${JSON.stringify(outcome.dialog.message)} — pass dialog: "accept" | "dismiss" or call browser_dialog`
+            return {
+              tabId: tab.id,
+              ok: false,
+              completed: index + 1,
+              total: steps.length,
+              failedIndex: index + 1,
+              error: reason,
+              dialog: outcome.dialog,
+              steps: results,
+            }
+          }
+          return {
+            tabId: tab.id,
+            ok: true,
+            completed: steps.length,
+            total: steps.length,
+            dialog: outcome.dialog,
+            steps: results,
+          }
+        }
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error)
+        results.push({ index, kind: String(step?.kind ?? "unknown"), ok: false, error: reason })
+        const failMode = params?.observe && params.observe !== "none" ? params.observe : "snapshot"
+        const observation = hasPendingDialog(tab.id)
+          ? undefined
+          : await observeTab(tab.id, failMode, { settle: false }).catch(() => undefined)
+        return {
+          tabId: tab.id,
+          ok: false,
+          completed: index,
+          total: steps.length,
+          failedIndex: index,
+          error: reason,
+          steps: results,
+          ...(observation ? { observation } : {}),
+        }
       }
     }
-    try {
-      const outcome = await runSingleStep(tab, step, { cursor, remainingMs, navigateTab })
-      results.push({ index, kind: step.kind, ok: true, ...outcome })
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error)
-      results.push({ index, kind: String(step?.kind ?? "unknown"), ok: false, error: reason })
-      const failMode = params?.observe && params.observe !== "none" ? params.observe : "snapshot"
-      const observation = await observeTab(tab.id, failMode, { settle: false }).catch(() => undefined)
-      return {
-        tabId: tab.id,
-        ok: false,
-        completed: index,
-        total: steps.length,
-        failedIndex: index,
-        error: reason,
-        steps: results,
-        ...(observation ? { observation } : {}),
-      }
-    }
-  }
 
-  const observation = await observeTab(tab.id, params?.observe)
-  return {
-    tabId: tab.id,
-    ok: true,
-    completed: steps.length,
-    total: steps.length,
-    steps: results,
-    ...(observation ? { observation } : {}),
-  }
+    const observation = hasPendingDialog(tab.id) ? undefined : await observeTab(tab.id, params?.observe)
+    return {
+      tabId: tab.id,
+      ok: true,
+      completed: steps.length,
+      total: steps.length,
+      steps: results,
+      ...(observation ? { observation } : {}),
+    }
+  })
 }
 
 export async function runFill(tab, params, navigateTab) {

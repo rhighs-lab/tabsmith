@@ -21,6 +21,7 @@ export const FORWARDABLE: ReadonlySet<string> = new Set([
   "page.navigate",
   "page.screenshot",
   "page.copy",
+  "page.dialog",
   "extension.reload",
 ])
 

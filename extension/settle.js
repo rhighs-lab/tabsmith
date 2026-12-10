@@ -1,4 +1,5 @@
 import { delay, evaluate, inflightCount } from "./cdp.js"
+import { assertNoPendingDialog, hasPendingDialog, raceWithPendingDialog } from "./dialogs.js"
 
 const DEFAULT_LOAD_TIMEOUT_MS = 8_000
 const DEFAULT_WAIT_TIMEOUT_MS = 8_000
@@ -7,9 +8,11 @@ const DEFAULT_SETTLE_MAX_MS = 2_000
 const POLL_STEP_MS = 50
 
 export async function waitForLoad(tabId, timeoutMs = DEFAULT_LOAD_TIMEOUT_MS) {
+  if (hasPendingDialog(tabId)) return true
   const tab = await chrome.tabs.get(tabId).catch(() => null)
   if (tab?.status === "complete") return true
-  return waitForNextComplete(tabId, timeoutMs)
+  const outcome = await raceWithPendingDialog(tabId, waitForNextComplete(tabId, timeoutMs))
+  return outcome.interrupted ? false : Boolean(outcome.value)
 }
 
 export function waitForNextComplete(tabId, timeoutMs = DEFAULT_LOAD_TIMEOUT_MS) {
@@ -91,17 +94,20 @@ export async function settlePage(tabId, options = {}) {
   const deadline = Date.now() + maxWaitMs
 
   while (Date.now() < deadline) {
+    if (hasPendingDialog(tabId)) return false
     while (inflightCount(tabId) > 0 && Date.now() < deadline) {
+      if (hasPendingDialog(tabId)) return false
       await delay(POLL_STEP_MS)
     }
     const remaining = deadline - Date.now()
-    if (remaining <= 0) return false
+    if (remaining <= 0 || hasPendingDialog(tabId)) return false
     try {
-      const quiet = await waitForDomQuiet(tabId, quietMs, remaining)
-      if (inflightCount(tabId) === 0) return Boolean(quiet)
+      const outcome = await raceWithPendingDialog(tabId, waitForDomQuiet(tabId, quietMs, remaining))
+      if (outcome.interrupted) return false
+      if (inflightCount(tabId) === 0) return Boolean(outcome.value)
     } catch {
       const stillLeft = deadline - Date.now()
-      if (stillLeft <= 0) return false
+      if (stillLeft <= 0 || hasPendingDialog(tabId)) return false
       await delay(Math.min(100, stillLeft))
     }
   }
@@ -194,6 +200,7 @@ export async function waitForCondition(tabId, rawWaitFor) {
   let lastUrl = ""
 
   while (Date.now() < deadline) {
+    assertNoPendingDialog(tabId)
     const tab = await chrome.tabs.get(tabId).catch(() => null)
     lastUrl = tab?.url ?? lastUrl
     const urlOk = spec.url ? urlMatchesPattern(lastUrl, spec.url) : true
@@ -202,12 +209,19 @@ export async function waitForCondition(tabId, rawWaitFor) {
         return { matched: true, elapsedMs: Date.now() - started }
       }
       try {
-        if (await checkDomCondition(tabId, spec)) {
+        const outcome = await raceWithPendingDialog(tabId, checkDomCondition(tabId, spec))
+        if (outcome.interrupted) assertNoPendingDialog(tabId)
+        if (outcome.value) {
           return { matched: true, elapsedMs: Date.now() - started }
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
-        if (message.includes("invalid waitFor selector:")) throw error
+        if (
+          message.includes("invalid waitFor selector:") ||
+          message.includes("JavaScript") && message.includes("dialog is open")
+        ) {
+          throw error
+        }
       }
     }
     await delay(Math.min(80, Math.max(10, deadline - Date.now())))

@@ -1,5 +1,5 @@
 import { VERSION } from "./config.ts"
-import type { ObserveMode, WaitForInput } from "./tools.ts"
+import type { DialogActionInput, DialogPolicyInput, ObserveMode, WaitForInput } from "./tools.ts"
 
 const BOOLEAN_FLAGS = new Set([
   "json",
@@ -14,6 +14,8 @@ const BOOLEAN_FLAGS = new Set([
   "active",
   "keep-open",
   "all",
+  "accept",
+  "dismiss",
 ])
 
 export type ParsedArgs = {
@@ -101,6 +103,20 @@ export const observeFlag = (flags: ParsedArgs["flags"]): ObserveMode | undefined
   throw new Error("--observe must be none, snapshot, text, or screenshot")
 }
 
+export const dialogFlag = (flags: ParsedArgs["flags"]): DialogActionInput | undefined => {
+  const raw = stringFlag(flags, "dialog")
+  if (raw === undefined) return undefined
+  if (raw === "accept" || raw === "dismiss") return raw
+  throw new Error("--dialog must be accept or dismiss")
+}
+
+export const dialogPolicyFlag = (flags: ParsedArgs["flags"]): DialogPolicyInput | undefined => {
+  const raw = stringFlag(flags, "policy")
+  if (raw === undefined) return undefined
+  if (raw === "accept" || raw === "dismiss" || raw === "none") return raw
+  throw new Error("--policy must be accept, dismiss, or none")
+}
+
 export const usage = `tabsmith ${VERSION}
 
 Usage:
@@ -124,6 +140,8 @@ Usage:
                            Move, click, or type on the page
   tabsmith key <key> [--repeat n] [--ref e1 | --selector css] [--observe mode] [--tab n]
                            Press a named key or chord (Enter, ArrowDown, Meta+A)
+  tabsmith dialog [--accept | --dismiss] [--prompt text] [--policy accept|dismiss|none] [--tab n]
+                           Inspect or handle an open JS alert/confirm/prompt dialog
   tabsmith upload <file...> [--ref e1 | --selector css] [--observe mode] [--tab n]
                            Attach allow-listed local file(s) to a file input
   tabsmith batch (--steps json | --file path) [--observe mode] [--timeout ms] [--tab n]

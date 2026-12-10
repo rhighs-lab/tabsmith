@@ -1,3 +1,10 @@
+import {
+  clearDialogState,
+  hasPendingDialog,
+  onDialogClosed,
+  onDialogOpening,
+} from "./dialogs.js"
+
 export const attached = new Set()
 
 const inflightByTab = new Map()
@@ -50,6 +57,7 @@ function scheduleIdleDetach(tabId) {
   clearIdleTimer(tabId)
   if (!attached.has(tabId)) return
   if ((activeOpsByTab.get(tabId) ?? 0) > 0) return
+  if (hasPendingDialog(tabId)) return
   const timer = setTimeout(() => {
     idleTimersByTab.delete(tabId)
     if ((activeOpsByTab.get(tabId) ?? 0) === 0) {
@@ -122,6 +130,7 @@ export async function ensureAttached(tabId) {
     }
   }
   attached.add(tabId)
+  await cdp(tabId, "Page.enable", {}).catch(() => false)
   await cdp(tabId, "Network.enable", {}).catch(() => false)
   await cdp(tabId, "Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => false)
   if ((activeOpsByTab.get(tabId) ?? 0) === 0) scheduleIdleDetach(tabId)
@@ -170,6 +179,15 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
     inflightByTab.get(tabId)?.delete(params.requestId)
     return
   }
+  if (method === "Page.javascriptDialogOpening") {
+    onDialogOpening(tabId, params, cdp)
+    return
+  }
+  if (method === "Page.javascriptDialogClosed") {
+    onDialogClosed(tabId)
+    scheduleIdleDetach(tabId)
+    return
+  }
   if (method === "Page.frameNavigated" && !params?.frame?.parentId) {
     inflightByTab.delete(tabId)
   }
@@ -180,6 +198,7 @@ chrome.debugger.onDetach.addListener((source) => {
     clearIdleTimer(source.tabId)
     attached.delete(source.tabId)
     inflightByTab.delete(source.tabId)
+    clearDialogState(source.tabId, true)
   }
 })
 
@@ -188,4 +207,5 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   attached.delete(tabId)
   inflightByTab.delete(tabId)
   activeOpsByTab.delete(tabId)
+  clearDialogState(tabId, false)
 })

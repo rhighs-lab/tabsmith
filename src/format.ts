@@ -38,6 +38,17 @@ export type TextPayload = {
   readonly text?: string
 }
 
+export type DialogPayload = {
+  readonly type?: string
+  readonly message?: string
+  readonly url?: string
+  readonly defaultPrompt?: string
+  readonly pending?: boolean
+  readonly handled?: boolean
+  readonly action?: string
+  readonly promptText?: string
+}
+
 export type ObservationPayload =
   | ({ readonly kind: "snapshot" } & SnapshotPayload)
   | ({ readonly kind: "text" } & TextPayload)
@@ -85,6 +96,22 @@ export const formatText = (result: TextPayload, limit = 6000): string => {
   return [`${result.title ?? "(untitled)"} — ${result.url ?? ""}`, "", clipped || "(no text)"].join(
     "\n",
   )
+}
+
+export const formatDialogLine = (dialog: DialogPayload): string => {
+  const kind = dialog.type ?? "dialog"
+  const state = dialog.pending
+    ? "pending — call browser_dialog to accept or dismiss"
+    : dialog.handled
+      ? `${dialog.action ?? "handled"}`
+      : "open"
+  const promptPart =
+    dialog.promptText !== undefined
+      ? ` prompt=${JSON.stringify(dialog.promptText)}`
+      : dialog.defaultPrompt
+        ? ` default=${JSON.stringify(dialog.defaultPrompt)}`
+        : ""
+  return `dialog (${kind}, ${state}): ${JSON.stringify(dialog.message ?? "")}${promptPart}`
 }
 
 export const buildObservedContent = (

@@ -2,6 +2,8 @@
 import path from "node:path"
 import {
   cursorFlag,
+  dialogFlag,
+  dialogPolicyFlag,
   numberFlag,
   numberListFlag,
   observeFlag,
@@ -104,6 +106,8 @@ const main = async () => {
       }
       process.exitCode = await withObservedTool(json, flags, tabId, (state) =>
         browser.navigate(state, tabId, url, {
+          dialog: dialogFlag(flags),
+          dialogPrompt: stringFlag(flags, "dialog-prompt"),
           waitFor: waitForFlags(flags),
           observe: observeFlag(flags),
           reveal,
@@ -133,6 +137,8 @@ const main = async () => {
           text: stringFlag(flags, "text"),
           replace: flags.replace === true,
           cursor: cursorFlag(flags),
+          dialog: dialogFlag(flags),
+          dialogPrompt: stringFlag(flags, "dialog-prompt"),
           waitFor: waitForFlags(flags),
           observe: observeFlag(flags),
           reveal,
@@ -155,6 +161,24 @@ const main = async () => {
           repeat: numberFlag(flags, "repeat"),
           ref: stringFlag(flags, "ref"),
           selector: stringFlag(flags, "selector"),
+          dialog: dialogFlag(flags),
+          dialogPrompt: stringFlag(flags, "dialog-prompt"),
+          waitFor: waitForFlags(flags),
+          observe: observeFlag(flags),
+          reveal,
+        }),
+      )
+      return
+    }
+    case "dialog": {
+      const action =
+        flags.accept === true ? "accept" : flags.dismiss === true ? "dismiss" : dialogFlag(flags)
+      process.exitCode = await withObservedTool(json, flags, tabId, (state) =>
+        browser.dialog(state, {
+          tabId,
+          action,
+          promptText: stringFlag(flags, "prompt"),
+          policy: dialogPolicyFlag(flags),
           waitFor: waitForFlags(flags),
           observe: observeFlag(flags),
           reveal,
@@ -194,6 +218,8 @@ const main = async () => {
           steps,
           observe: observeFlag(flags),
           cursor: cursorFlag(flags),
+          dialog: dialogFlag(flags),
+          dialogPrompt: stringFlag(flags, "dialog-prompt"),
           timeoutMs: numberFlag(flags, "timeout"),
           reveal,
         }),
@@ -218,6 +244,8 @@ const main = async () => {
           submit,
           observe: observeFlag(flags),
           cursor: cursorFlag(flags),
+          dialog: dialogFlag(flags),
+          dialogPrompt: stringFlag(flags, "dialog-prompt"),
           timeoutMs: numberFlag(flags, "timeout"),
           reveal,
         }),

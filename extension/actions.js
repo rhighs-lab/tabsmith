@@ -7,6 +7,13 @@ import {
   runInPage,
   withClipboardLock,
 } from "./cdp.js"
+import {
+  assertNoPendingDialog,
+  currentDialogOutcome,
+  hasPendingDialog,
+  raceWithPendingDialog,
+  withDialogPolicy,
+} from "./dialogs.js"
 import { dispatchKeyChord } from "./keys.js"
 import { observeTab } from "./observe.js"
 import { waitForCondition, waitForLoad } from "./settle.js"
@@ -286,112 +293,166 @@ export async function pointerAction(tab, params) {
 
 async function executePointerAction(tab, params) {
   const tabId = tab.id
-  await ensureAttached(tabId)
-  const point = await resolvePoint(tabId, params)
-  const useCursor = params?.cursor !== false
-  const urlBefore = (await chrome.tabs.get(tabId).catch(() => tab))?.url ?? ""
+  return withDialogPolicy(tabId, params?.dialog, params?.dialogPrompt, async () => {
+    await ensureAttached(tabId)
+    assertNoPendingDialog(tabId)
+    const point = await resolvePoint(tabId, params)
+    const useCursor = params?.cursor !== false
+    const urlBefore = (await chrome.tabs.get(tabId).catch(() => tab))?.url ?? ""
 
-  const cursorShown = useCursor ? await moveCursor(tabId, point.x, point.y, point.label) : false
-  if (cursorShown) await delay(420)
-  await cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y })
+    const cursorShown = useCursor ? await moveCursor(tabId, point.x, point.y, point.label) : false
+    if (cursorShown) await delay(420)
+    await cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y })
 
-  const rawClickCount = typeof params?.clickCount === "number" ? Math.round(params.clickCount) : 1
-  const clickCount = Math.max(1, Math.min(3, rawClickCount))
-  const shouldClick = Boolean(params?.click) || clickCount > 1
+    const rawClickCount = typeof params?.clickCount === "number" ? Math.round(params.clickCount) : 1
+    const clickCount = Math.max(1, Math.min(3, rawClickCount))
+    const shouldClick = Boolean(params?.click) || clickCount > 1
 
-  let clicked = false
-  let hitInfo = null
-  if (shouldClick) {
-    hitInfo = await checkHitAtPoint(tabId, point.x, point.y, point.target)
-    if (cursorShown) await rippleCursor(tabId, point.x, point.y)
-    for (let step = 1; step <= clickCount; step += 1) {
-      await cdp(tabId, "Input.dispatchMouseEvent", {
-        type: "mousePressed",
-        x: point.x,
-        y: point.y,
-        button: "left",
-        clickCount: step,
-      })
-      await delay(useCursor ? 40 : 15)
-      await cdp(tabId, "Input.dispatchMouseEvent", {
-        type: "mouseReleased",
-        x: point.x,
-        y: point.y,
-        button: "left",
-        clickCount: step,
-      })
-      if (step < clickCount) await delay(25)
+    let clicked = false
+    let hitInfo = null
+    let dialogInterrupted = false
+    if (shouldClick) {
+      hitInfo = await checkHitAtPoint(tabId, point.x, point.y, point.target)
+      if (cursorShown) await rippleCursor(tabId, point.x, point.y)
+      for (let step = 1; step <= clickCount; step += 1) {
+        const down = await raceWithPendingDialog(
+          tabId,
+          cdp(tabId, "Input.dispatchMouseEvent", {
+            type: "mousePressed",
+            x: point.x,
+            y: point.y,
+            button: "left",
+            clickCount: step,
+          }),
+        )
+        if (down.interrupted) {
+          dialogInterrupted = true
+          break
+        }
+        await delay(useCursor ? 40 : 15)
+        const up = await raceWithPendingDialog(
+          tabId,
+          cdp(tabId, "Input.dispatchMouseEvent", {
+            type: "mouseReleased",
+            x: point.x,
+            y: point.y,
+            button: "left",
+            clickCount: step,
+          }),
+        )
+        if (up.interrupted) {
+          dialogInterrupted = true
+          break
+        }
+        if (step < clickCount) await delay(25)
+      }
+      clicked = true
+      if (!dialogInterrupted) {
+        await delay(useCursor ? 150 : 20)
+        if (!hasPendingDialog(tabId)) await waitForLoad(tabId)
+      }
     }
-    clicked = true
-    await delay(useCursor ? 150 : 20)
-    await waitForLoad(tabId)
-  }
 
-  let value
-  const hasText = typeof params?.text === "string"
-  if (params?.replace === true) {
-    if (!clicked && point.target) await focusTarget(tabId, point.target)
-    const selected = await selectElementContents(tabId, point.target)
-    if (selected) await dispatchKeyChord(tabId, "Backspace")
-    if (hasText && params.text.length > 0) {
+    if (dialogInterrupted || hasPendingDialog(tabId)) {
+      const dialog = currentDialogOutcome(tabId)
+      return {
+        tabId,
+        x: point.x,
+        y: point.y,
+        clicked,
+        ...(clicked && clickCount > 1 ? { clickCount } : {}),
+        target: point.label,
+        ...(hitInfo && typeof hitInfo.hitTarget === "boolean" ? { hitTarget: hitInfo.hitTarget } : {}),
+        ...(hitInfo && hitInfo.hitElement ? { hitElement: hitInfo.hitElement } : {}),
+        ...(dialog ? { dialog } : {}),
+      }
+    }
+
+    let value
+    const hasText = typeof params?.text === "string"
+    if (params?.replace === true) {
+      if (!clicked && point.target) await focusTarget(tabId, point.target)
+      const selected = await selectElementContents(tabId, point.target)
+      if (selected) await dispatchKeyChord(tabId, "Backspace")
+      if (hasText && params.text.length > 0) {
+        await cdp(tabId, "Input.insertText", { text: params.text })
+      }
+      value = await readFieldValue(tabId, point.target)
+    } else if (hasText && params.text.length > 0) {
+      if (!clicked && point.target) await focusTarget(tabId, point.target)
       await cdp(tabId, "Input.insertText", { text: params.text })
+      value = await readFieldValue(tabId, point.target)
     }
-    value = await readFieldValue(tabId, point.target)
-  } else if (hasText && params.text.length > 0) {
-    if (!clicked && point.target) await focusTarget(tabId, point.target)
-    await cdp(tabId, "Input.insertText", { text: params.text })
-    value = await readFieldValue(tabId, point.target)
-  }
 
-  if (params?.waitFor) {
-    await waitForCondition(tabId, params.waitFor)
-  }
+    if (params?.waitFor && !hasPendingDialog(tabId)) {
+      await waitForCondition(tabId, params.waitFor)
+    }
 
-  const observation = await observeTab(tabId, params?.observe)
-  const urlAfter = (await chrome.tabs.get(tabId).catch(() => tab))?.url ?? urlBefore
-  const urlChanged = clicked ? urlAfter !== urlBefore : undefined
+    const dialog = currentDialogOutcome(tabId)
+    const observation = dialog?.pending ? undefined : await observeTab(tabId, params?.observe)
+    const urlAfter = (await chrome.tabs.get(tabId).catch(() => tab))?.url ?? urlBefore
+    const urlChanged = clicked ? urlAfter !== urlBefore : undefined
 
-  return {
-    tabId,
-    x: point.x,
-    y: point.y,
-    clicked,
-    ...(clicked && clickCount > 1 ? { clickCount } : {}),
-    target: point.label,
-    ...(typeof value === "string" ? { value } : {}),
-    ...(clicked ? { urlChanged, url: urlAfter } : {}),
-    ...(hitInfo && typeof hitInfo.hitTarget === "boolean" ? { hitTarget: hitInfo.hitTarget } : {}),
-    ...(hitInfo && hitInfo.hitElement ? { hitElement: hitInfo.hitElement } : {}),
-    ...(observation ? { observation } : {}),
-  }
+    return {
+      tabId,
+      x: point.x,
+      y: point.y,
+      clicked,
+      ...(clicked && clickCount > 1 ? { clickCount } : {}),
+      target: point.label,
+      ...(typeof value === "string" ? { value } : {}),
+      ...(clicked ? { urlChanged, url: urlAfter } : {}),
+      ...(hitInfo && typeof hitInfo.hitTarget === "boolean" ? { hitTarget: hitInfo.hitTarget } : {}),
+      ...(hitInfo && hitInfo.hitElement ? { hitElement: hitInfo.hitElement } : {}),
+      ...(dialog ? { dialog } : {}),
+      ...(observation ? { observation } : {}),
+    }
+  })
 }
 
 export async function keyAction(tab, params) {
   const tabId = tab.id
-  await ensureAttached(tabId)
-  const target = extractTarget(params)
-  if (target) {
-    const focused = await focusTarget(tabId, target)
-    if (!focused) throw new Error("target not found — take a fresh snapshot")
-  }
-  const urlBefore = (await chrome.tabs.get(tabId).catch(() => tab))?.url ?? ""
-  const repeat = typeof params?.repeat === "number" ? params.repeat : 1
-  const parsed = await dispatchKeyChord(tabId, params?.key, repeat)
-  await delay(20)
-  await waitForLoad(tabId)
-  if (params?.waitFor) await waitForCondition(tabId, params.waitFor)
-  const observation = await observeTab(tabId, params?.observe)
-  const urlAfter = (await chrome.tabs.get(tabId).catch(() => tab))?.url ?? urlBefore
-  return {
-    tabId,
-    key: params?.key,
-    code: parsed.code,
-    modifiers: parsed.modifiers,
-    repeat: Math.max(1, Math.min(20, Math.round(repeat || 1))),
-    urlChanged: urlAfter !== urlBefore,
-    url: urlAfter,
-    ...(observation ? { observation } : {}),
-  }
+  return withDialogPolicy(tabId, params?.dialog, params?.dialogPrompt, async () => {
+    await ensureAttached(tabId)
+    assertNoPendingDialog(tabId)
+    const target = extractTarget(params)
+    if (target) {
+      const focused = await focusTarget(tabId, target)
+      if (!focused) throw new Error("target not found — take a fresh snapshot")
+    }
+    const urlBefore = (await chrome.tabs.get(tabId).catch(() => tab))?.url ?? ""
+    const repeat = typeof params?.repeat === "number" ? params.repeat : 1
+    const dispatched = await raceWithPendingDialog(tabId, dispatchKeyChord(tabId, params?.key, repeat))
+    if (dispatched.interrupted || hasPendingDialog(tabId)) {
+      const dialog = currentDialogOutcome(tabId)
+      return {
+        tabId,
+        key: params?.key,
+        repeat: Math.max(1, Math.min(20, Math.round(repeat || 1))),
+        urlChanged: false,
+        url: urlBefore,
+        ...(dialog ? { dialog } : {}),
+      }
+    }
+    const parsed = dispatched.value
+    await delay(20)
+    if (!hasPendingDialog(tabId)) await waitForLoad(tabId)
+    if (params?.waitFor && !hasPendingDialog(tabId)) await waitForCondition(tabId, params.waitFor)
+    const dialog = currentDialogOutcome(tabId)
+    const observation = dialog?.pending ? undefined : await observeTab(tabId, params?.observe)
+    const urlAfter = (await chrome.tabs.get(tabId).catch(() => tab))?.url ?? urlBefore
+    return {
+      tabId,
+      key: params?.key,
+      code: parsed.code,
+      modifiers: parsed.modifiers,
+      repeat: Math.max(1, Math.min(20, Math.round(repeat || 1))),
+      urlChanged: urlAfter !== urlBefore,
+      url: urlAfter,
+      ...(dialog ? { dialog } : {}),
+      ...(observation ? { observation } : {}),
+    }
+  })
 }
 
 export async function uploadAction(tab, params) {

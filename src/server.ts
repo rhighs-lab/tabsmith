@@ -51,6 +51,16 @@ const observeField = z
   .optional()
   .describe("Settle the page after the action and return a snapshot, text, or screenshot.")
 
+const dialogField = z
+  .enum(["accept", "dismiss"])
+  .optional()
+  .describe("Auto-handle a native alert, confirm, prompt, or beforeunload dialog during this call.")
+
+const dialogPromptField = z
+  .string()
+  .optional()
+  .describe("Text to enter when auto-accepting a window.prompt dialog.")
+
 const waitForField = z
   .union([
     z.string(),
@@ -99,6 +109,8 @@ const batchStepSchema = z.object({
   filter: z.string().optional(),
   limit: z.number().int().min(1).max(500).optional(),
   cursor: z.boolean().optional(),
+  dialog: dialogField,
+  dialogPrompt: dialogPromptField,
 })
 
 const createState = async (): Promise<browser.ToolState> => {
@@ -275,6 +287,8 @@ export const createMcpServer = (sharedState: browser.ToolState, sessionId?: stri
           .boolean()
           .optional()
           .describe("Show animated cursor overlay (false skips animation delay)."),
+        dialog: dialogField,
+        dialogPrompt: dialogPromptField,
         waitFor: waitForField,
         observe: observeField,
         reveal: revealField,
@@ -295,12 +309,39 @@ export const createMcpServer = (sharedState: browser.ToolState, sessionId?: stri
         repeat: z.number().int().min(1).max(20).optional().describe("Repeat count (default 1)."),
         ref: refField,
         selector: selectorField,
+        dialog: dialogField,
+        dialogPrompt: dialogPromptField,
         waitFor: waitForField,
         observe: observeField,
         reveal: revealField,
       },
     },
     async (input) => asResult(await browser.key(state, input)),
+  )
+
+  server.registerTool(
+    "browser_dialog",
+    {
+      title: "Handle JS dialog",
+      description:
+        "Inspect, accept, or dismiss an open JavaScript alert/confirm/prompt/beforeunload dialog, or set a per-tab auto-handle policy.",
+      inputSchema: {
+        tabId: tabIdField,
+        action: z
+          .enum(["accept", "dismiss"])
+          .optional()
+          .describe("Accept or dismiss the open dialog."),
+        promptText: z.string().optional().describe("Input text when accepting a prompt() dialog."),
+        policy: z
+          .enum(["accept", "dismiss", "none"])
+          .optional()
+          .describe("Set or clear a persistent auto-handle dialog policy for this tab."),
+        waitFor: waitForField,
+        observe: observeField,
+        reveal: revealField,
+      },
+    },
+    async (input) => asResult(await browser.dialog(state, input)),
   )
 
   server.registerTool(
@@ -364,13 +405,23 @@ export const createMcpServer = (sharedState: browser.ToolState, sessionId?: stri
       inputSchema: {
         tabId: tabIdField,
         url: z.string().describe("URL to load. Bare domains are prefixed with https://."),
+        dialog: dialogField,
+        dialogPrompt: dialogPromptField,
         waitFor: waitForField,
         observe: observeField,
         reveal: revealField,
       },
     },
-    async ({ tabId, url, waitFor, observe, reveal }) =>
-      asResult(await browser.navigate(state, tabId, url, { waitFor, observe, reveal })),
+    async ({ tabId, url, dialog, dialogPrompt, waitFor, observe, reveal }) =>
+      asResult(
+        await browser.navigate(state, tabId, url, {
+          dialog,
+          dialogPrompt,
+          waitFor,
+          observe,
+          reveal,
+        }),
+      ),
   )
 
   server.registerTool(
@@ -404,6 +455,8 @@ export const createMcpServer = (sharedState: browser.ToolState, sessionId?: stri
         steps: z.array(batchStepSchema).min(1).max(50).describe("Ordered steps (max 50)."),
         observe: observeField,
         cursor: z.boolean().optional().describe("Show cursor animation (default false)."),
+        dialog: dialogField,
+        dialogPrompt: dialogPromptField,
         timeoutMs: z
           .number()
           .int()
@@ -445,6 +498,8 @@ export const createMcpServer = (sharedState: browser.ToolState, sessionId?: stri
           .describe("Set true to press Enter, or pass a button target to click."),
         observe: observeField,
         cursor: z.boolean().optional().describe("Show cursor animation (default false)."),
+        dialog: dialogField,
+        dialogPrompt: dialogPromptField,
         timeoutMs: z
           .number()
           .int()

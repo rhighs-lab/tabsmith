@@ -366,4 +366,40 @@ describe("tools waitFor and cursor defaults", () => {
     expect(calls[1]?.params).toEqual({ sessionId: "sess-close", all: true })
     expect(closed.metadata.closed).toEqual([10, 11])
   })
+
+  test("dialog forwards action/policy and pointer formats pending dialog", async () => {
+    const { channel, calls } = makeChannel((method) => {
+      if (method === "page.pointer") {
+        return {
+          tabId: 5,
+          x: 20,
+          y: 30,
+          clicked: true,
+          target: "Delete",
+          dialog: { type: "confirm", message: "Delete item?", pending: true },
+        }
+      }
+      return {
+        tabId: 5,
+        handled: true,
+        action: "accept",
+        dialog: { type: "confirm", message: "Delete item?", handled: true, action: "accept" },
+        policy: { action: "dismiss" },
+      }
+    })
+    const clicked = await browser.pointer({ channel }, { tabId: 5, selector: "#del", click: true })
+    const clickText = clicked.content[0]?.type === "text" ? clicked.content[0].text : ""
+    expect(clickText).toContain("dialog (confirm, pending")
+    expect(clickText).toContain("Delete item?")
+
+    const handled = await browser.dialog(
+      { channel },
+      { tabId: 5, action: "accept", policy: "dismiss" },
+    )
+    expect(calls[1]?.method).toBe("page.dialog")
+    expect(calls[1]?.params).toMatchObject({ tabId: 5, action: "accept", policy: "dismiss" })
+    const dialogText = handled.content[0]?.type === "text" ? handled.content[0].text : ""
+    expect(dialogText).toContain("Accepted JavaScript dialog")
+    expect(dialogText).toContain("auto-handle policy: dismiss")
+  })
 })

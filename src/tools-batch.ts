@@ -1,11 +1,13 @@
 import {
   buildObservedContent,
+  type DialogPayload,
+  formatDialogLine,
   type ObservationPayload,
   type SnapshotPayload,
   type ToolContentPart,
 } from "./format.ts"
-import { redactObservation, redactSecrets, redactSnapshot } from "./redact.ts"
-import type { ObserveMode, ToolResult, ToolState } from "./tools.ts"
+import { redactDialog, redactObservation, redactSecrets, redactSnapshot } from "./redact.ts"
+import type { DialogActionInput, ObserveMode, ToolResult, ToolState } from "./tools.ts"
 
 export type BatchTargetInput =
   | string
@@ -36,6 +38,8 @@ export type BatchStepInput = {
   readonly filter?: string | undefined
   readonly limit?: number | undefined
   readonly cursor?: boolean | undefined
+  readonly dialog?: DialogActionInput | undefined
+  readonly dialogPrompt?: string | undefined
 }
 
 export type FillFieldInput = {
@@ -67,6 +71,7 @@ type BatchResponse = {
   readonly total?: number
   readonly failedIndex?: number
   readonly error?: string
+  readonly dialog?: DialogPayload
   readonly steps?: readonly BatchStepResult[]
   readonly observation?: ObservationPayload
 }
@@ -86,11 +91,13 @@ const redactStep = (step: BatchStepResult): BatchStepResult => ({
 
 const formatBatchResult = (raw: BatchResponse, reveal: boolean): ToolResult => {
   const redactedObservation = reveal ? raw.observation : redactObservation(raw.observation)
+  const redactedDialog = reveal ? raw.dialog : redactDialog(raw.dialog)
   const result: BatchResponse = reveal
     ? raw
     : {
         ...raw,
         ...(raw.steps === undefined ? {} : { steps: raw.steps.map(redactStep) }),
+        ...(redactedDialog === undefined ? {} : { dialog: redactedDialog }),
         ...(redactedObservation === undefined ? {} : { observation: redactedObservation }),
       }
 
@@ -121,6 +128,9 @@ const formatBatchResult = (raw: BatchResponse, reveal: boolean): ToolResult => {
                 : ""
     lines.push(`  [${step.index}] ${step.kind} ${status}${detail ? ` — ${detail}` : ""}`)
   }
+  if (result.dialog) {
+    lines.push(formatDialogLine(result.dialog))
+  }
 
   const content: ToolContentPart[] = buildObservedContent(lines.join("\n"), result.observation)
   return {
@@ -139,6 +149,8 @@ export const batch = async (
     readonly steps: readonly BatchStepInput[]
     readonly observe?: ObserveMode | undefined
     readonly cursor?: boolean | undefined
+    readonly dialog?: DialogActionInput | undefined
+    readonly dialogPrompt?: string | undefined
     readonly timeoutMs?: number | undefined
     readonly reveal?: boolean | undefined
   },
@@ -185,6 +197,8 @@ export const fill = async (
     readonly submit?: boolean | BatchTargetInput | undefined
     readonly observe?: ObserveMode | undefined
     readonly cursor?: boolean | undefined
+    readonly dialog?: DialogActionInput | undefined
+    readonly dialogPrompt?: string | undefined
     readonly timeoutMs?: number | undefined
     readonly reveal?: boolean | undefined
   },

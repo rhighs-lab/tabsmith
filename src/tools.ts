@@ -4,8 +4,15 @@ import { bestEffort } from "./best-effort.ts"
 import { isStaleExtension } from "./bridge.ts"
 import type { PromiseBrowserChannel } from "./channel.ts"
 import { defaultCursor, diskExtensionVersion } from "./config.ts"
-import { buildObservedContent, type ObservationPayload, type ToolContentPart } from "./format.ts"
-import { redactObservation, redactSecrets } from "./redact.ts"
+import {
+  buildObservedContent,
+  type DialogPayload,
+  formatDialogLine,
+  type ObservationPayload,
+  type ToolContentPart,
+} from "./format.ts"
+import { redactDialog, redactObservation, redactSecrets } from "./redact.ts"
+import type { DialogActionInput } from "./tools-inspect.ts"
 import { validateUploadFiles } from "./upload.ts"
 
 export type ObserveMode = "none" | "snapshot" | "text" | "screenshot"
@@ -17,6 +24,7 @@ export {
   type FillFieldInput,
   fill,
 } from "./tools-batch.ts"
+export { type DialogActionInput, type DialogPolicyInput, dialog } from "./tools-inspect.ts"
 export { close, open, screenshot, snapshot, text } from "./tools-read.ts"
 
 export type WaitForInput =
@@ -185,6 +193,8 @@ export const pointer = async (
     text?: string | undefined
     replace?: boolean | undefined
     cursor?: boolean | undefined
+    dialog?: DialogActionInput | undefined
+    dialogPrompt?: string | undefined
     waitFor?: WaitForInput | undefined
     observe?: ObserveMode | undefined
     reveal?: boolean | undefined
@@ -208,9 +218,11 @@ export const pointer = async (
       url?: string
       hitTarget?: boolean
       hitElement?: string
+      dialog?: DialogPayload
       observation?: ObservationPayload
     }>("page.pointer", payload, requestTimeoutFor(input.waitFor))
     const reveal = input.reveal === true
+    const redactedDialog = reveal ? raw.dialog : redactDialog(raw.dialog)
     const result = reveal
       ? raw
       : {
@@ -218,6 +230,7 @@ export const pointer = async (
           ...(raw.target === undefined ? {} : { target: redactSecrets(raw.target) }),
           ...(raw.value === undefined ? {} : { value: redactSecrets(raw.value) }),
           ...(raw.hitElement === undefined ? {} : { hitElement: redactSecrets(raw.hitElement) }),
+          ...(redactedDialog === undefined ? {} : { dialog: redactedDialog }),
           ...(raw.observation === undefined
             ? {}
             : { observation: redactObservation(raw.observation) }),
@@ -242,6 +255,9 @@ export const pointer = async (
         `warning: click landed on ${result.hitElement ?? "a different element"} instead of the resolved target`,
       )
     }
+    if (result.dialog) {
+      lines.push(formatDialogLine(result.dialog))
+    }
     return {
       content: buildObservedContent(lines.join("\n"), result.observation),
       metadata: { result },
@@ -259,6 +275,8 @@ export const key = async (
     readonly repeat?: number | undefined
     readonly ref?: string | undefined
     readonly selector?: string | undefined
+    readonly dialog?: DialogActionInput | undefined
+    readonly dialogPrompt?: string | undefined
     readonly waitFor?: WaitForInput | undefined
     readonly observe?: ObserveMode | undefined
     readonly reveal?: boolean | undefined
@@ -272,17 +290,23 @@ export const key = async (
       repeat?: number
       urlChanged?: boolean
       url?: string
+      dialog?: DialogPayload
       observation?: ObservationPayload
     }>("page.key", { ...input, ...sessionField(state) }, requestTimeoutFor(input.waitFor))
-    const result =
-      input.reveal === true || raw.observation === undefined
-        ? raw
-        : { ...raw, observation: redactObservation(raw.observation) }
+    const reveal = input.reveal === true
+    const redactedDialog = reveal ? raw.dialog : redactDialog(raw.dialog)
+    const redactedObs = reveal ? raw.observation : redactObservation(raw.observation)
+    const result = {
+      ...raw,
+      ...(redactedDialog === undefined ? {} : { dialog: redactedDialog }),
+      ...(redactedObs === undefined ? {} : { observation: redactedObs }),
+    }
     const repeatSuffix = (result.repeat ?? 1) > 1 ? ` x${result.repeat}` : ""
     const lines = [
       `Pressed ${result.key ?? input.key}${repeatSuffix} on tab [${result.tabId ?? "?"}]`,
     ]
     if (result.urlChanged) lines.push(`url changed: ${result.url ?? ""}`)
+    if (result.dialog) lines.push(formatDialogLine(result.dialog))
     return {
       content: buildObservedContent(lines.join("\n"), result.observation),
       metadata: { result },
@@ -344,6 +368,8 @@ export const navigate = async (
   tabId: number | undefined,
   url: string | undefined,
   options: {
+    readonly dialog?: DialogActionInput | undefined
+    readonly dialogPrompt?: string | undefined
     readonly waitFor?: WaitForInput | undefined
     readonly observe?: ObserveMode | undefined
     readonly reveal?: boolean | undefined
@@ -355,6 +381,7 @@ export const navigate = async (
       url?: string
       loaded?: boolean
       settled?: boolean
+      dialog?: DialogPayload
       observation?: ObservationPayload
     }>(
       "page.navigate",
@@ -362,19 +389,26 @@ export const navigate = async (
         tabId,
         ...sessionField(state),
         url,
+        ...(options.dialog === undefined ? {} : { dialog: options.dialog }),
+        ...(options.dialogPrompt === undefined ? {} : { dialogPrompt: options.dialogPrompt }),
         ...(options.waitFor === undefined ? {} : { waitFor: options.waitFor }),
         ...(options.observe === undefined ? {} : { observe: options.observe }),
       },
       requestTimeoutFor(options.waitFor),
     )
-    const result =
-      options.reveal === true || raw.observation === undefined
-        ? raw
-        : { ...raw, observation: redactObservation(raw.observation) }
+    const reveal = options.reveal === true
+    const redactedDialog = reveal ? raw.dialog : redactDialog(raw.dialog)
+    const redactedObs = reveal ? raw.observation : redactObservation(raw.observation)
+    const result = {
+      ...raw,
+      ...(redactedDialog === undefined ? {} : { dialog: redactedDialog }),
+      ...(redactedObs === undefined ? {} : { observation: redactedObs }),
+    }
     const suffix = result.loaded === false ? " (still loading)" : ""
-    const summary = `Navigated tab [${result.tabId ?? "?"}] to ${result.url ?? url ?? "?"}${suffix}`
+    const lines = [`Navigated tab [${result.tabId ?? "?"}] to ${result.url ?? url ?? "?"}${suffix}`]
+    if (result.dialog) lines.push(formatDialogLine(result.dialog))
     return {
-      content: buildObservedContent(summary, result.observation),
+      content: buildObservedContent(lines.join("\n"), result.observation),
       metadata: { result },
     }
   } catch (error) {

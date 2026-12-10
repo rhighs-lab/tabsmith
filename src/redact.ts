@@ -1,4 +1,10 @@
-import type { ObservationPayload, SnapshotElement, SnapshotPayload, TextPayload } from "./format.ts"
+import type {
+  DialogPayload,
+  ObservationPayload,
+  SnapshotElement,
+  SnapshotPayload,
+  TextPayload,
+} from "./format.ts"
 
 const PEM_PRIVATE_KEY =
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g
@@ -80,6 +86,18 @@ export const redactTextPayload = (payload: TextPayload): TextPayload => ({
   ...payload,
   ...(payload.text === undefined ? {} : { text: redactSecrets(payload.text) }),
 })
+
+export const redactDialog = (dialog: DialogPayload | undefined): DialogPayload | undefined => {
+  if (!dialog) return undefined
+  return {
+    ...dialog,
+    ...(dialog.message === undefined ? {} : { message: redactSecrets(dialog.message) }),
+    ...(dialog.defaultPrompt === undefined
+      ? {}
+      : { defaultPrompt: redactSecrets(dialog.defaultPrompt) }),
+    ...(dialog.promptText === undefined ? {} : { promptText: redactSecrets(dialog.promptText) }),
+  }
+}
 
 export const redactObservation = (
   observation: ObservationPayload | undefined,

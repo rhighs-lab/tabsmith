@@ -380,6 +380,26 @@ const fixtureServer = Bun.serve({
         { headers: { "content-type": "text/html; charset=utf-8" } },
       )
     }
+    if (pathname === "/dialog") {
+      return new Response(
+        `<!doctype html><html><head><meta charset="utf-8"><title>Dialog Test</title></head><body>
+          <button id="btn-confirm">Ask Confirm</button>
+          <button id="btn-prompt">Ask Prompt</button>
+          <div id="dialog-out">idle</div>
+          <script>
+            document.getElementById("btn-confirm").addEventListener("click", () => {
+              const ok = window.confirm("Delete workspace?")
+              document.getElementById("dialog-out").textContent = ok ? "confirm:accepted" : "confirm:dismissed"
+            })
+            document.getElementById("btn-prompt").addEventListener("click", () => {
+              const value = window.prompt("Workspace name?", "default")
+              document.getElementById("dialog-out").textContent = "prompt:" + String(value)
+            })
+          </script>
+        </body></html>`,
+        { headers: { "content-type": "text/html; charset=utf-8" } },
+      )
+    }
     return new Response("not found", { status: 404 })
   },
 })
@@ -404,6 +424,7 @@ const chrome = spawn(
     "--remote-debugging-port=0",
     "--no-first-run",
     "--no-default-browser-check",
+    "--disable-component-update",
     "about:blank",
   ],
   { stdio: ["ignore", "ignore", "pipe"] },
@@ -912,6 +933,48 @@ try {
   }
   log("background open, single group lock, keepOpen, session.close, and tabs.close ok")
 
+  await bridge.request("page.navigate", { tabId: tab.id, url: `${fixtureUrl}/dialog` })
+  const confirmClick = await bridge.request("page.pointer", {
+    tabId: tab.id,
+    selector: "#btn-confirm",
+    click: true,
+    cursor: false,
+  })
+  if (confirmClick.dialog?.pending !== true || confirmClick.dialog?.type !== "confirm") {
+    throw new Error(`expected pending confirm dialog: ${JSON.stringify(confirmClick)}`)
+  }
+  let blockedReadFailed = false
+  try {
+    await bridge.request("page.text", { tabId: tab.id })
+  } catch (error) {
+    if (String(error).includes("browser_dialog")) blockedReadFailed = true
+  }
+  if (!blockedReadFailed) throw new Error("expected page.text to fail fast while JS dialog is open")
+  const acceptedConfirm = await bridge.request("page.dialog", {
+    tabId: tab.id,
+    action: "accept",
+    observe: "text",
+  })
+  if (!String(acceptedConfirm.observation?.text ?? "").includes("confirm:accepted")) {
+    throw new Error(`page.dialog accept failed: ${JSON.stringify(acceptedConfirm)}`)
+  }
+  const promptClick = await bridge.request("page.pointer", {
+    tabId: tab.id,
+    selector: "#btn-prompt",
+    click: true,
+    cursor: false,
+    dialog: "accept",
+    dialogPrompt: "Tabsmith",
+    observe: "text",
+  })
+  if (
+    promptClick.dialog?.handled !== true ||
+    !String(promptClick.observation?.text ?? "").includes("prompt:Tabsmith")
+  ) {
+    throw new Error(`inline prompt dialog failed: ${JSON.stringify(promptClick)}`)
+  }
+  log("native JS dialogs (non-hanging pending confirm, fail-fast read, inline prompt) ok")
+
   if (!pairedToken) throw new Error("paired token was not captured")
   await bridge.stop()
   bridge = createBridge({
@@ -933,6 +996,8 @@ try {
 } finally {
   cdp?.close()
   chrome.kill("SIGKILL")
+  chrome.stderr?.destroy()
+  chrome.unref()
   await fixtureServer.stop(true)
   await bridge.stop()
   await rm(profile, { recursive: true, force: true })
