@@ -1,8 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="80 96 352 272" width="1056" height="816">
-  <path d="M104 104h304a16 16 0 0 1 16 16v40a16 16 0 0 1-16 16H104a16 16 0 0 1-16-16v-40a16 16 0 0 1 16-16z" fill="none" stroke="#a1a1aa" stroke-width="12"/>
-  <circle cx="392" cy="140" r="10" fill="#ef6642"/>
-  <path d="M136 184h240a12 12 0 0 1 12 12v20a12 12 0 0 1-12 12H190l-30 20-10-20h-14a12 12 0 0 1-12-12v-20a12 12 0 0 1 12-12z" fill="#f4f4f5"/>
-  <path d="M232 228h48v84h-48z" fill="#f4f4f5"/>
-  <path d="M184 312h144l20 48H164z" fill="#f4f4f5"/>
-  <circle cx="392" cy="188" r="14" fill="#ef6642"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Tabsmith">
+  <defs>
+    <linearGradient id="ember" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f87d52"/>
+      <stop offset="100%" stop-color="#df4b24"/>
+    </linearGradient>
+    <linearGradient id="steel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#a2a9bc"/>
+      <stop offset="100%" stop-color="#61687a"/>
+    </linearGradient>
+  </defs>
+  <path d="M178 96h208c18 0 34 12 39 30l15 60H124l15-60c5-18 21-30 39-30z" fill="url(#ember)"/>
+  <path d="M46 216h408c12 0 22 10 22 22v38c0 12-10 22-22 22h-68c-14 0-26 12-26 26v8c0 14 12 26 26 26h22c9 0 17 5 20 14l18 44H146l18-44c3-9 11-14 20-14h22c14 0 26-12 26-26v-8c0-14-12-26-26-26h-28c-64 0-120-28-150-66-6-7 1-16 18-16z" fill="url(#steel)"/>
 </svg>

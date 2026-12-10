@@ -1,12 +1,10 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.png">
-    <img alt="Tabsmith: local MCP server and Chrome extension for your signed-in browser." src="assets/banner-light.png" width="100%">
-  </picture>
+  <img alt="Tabsmith" src="assets/logo.png" width="148">
 </p>
 
 <p align="center">
-  <b>A local MCP server and Chrome extension for your signed-in browser.</b><br>
+  <b>Tabsmith</b><br>
+  Local MCP server and Chrome extension for your signed-in browser.<br>
   Real tabs, cookies, and sessions over Chrome DevTools Protocol, bound to <code>127.0.0.1</code>.
 </p>
 
