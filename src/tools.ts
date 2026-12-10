@@ -3,7 +3,7 @@ import path from "node:path"
 import { bestEffort } from "./best-effort.ts"
 import { isStaleExtension } from "./bridge.ts"
 import type { PromiseBrowserChannel } from "./channel.ts"
-import { defaultCursor } from "./config.ts"
+import { defaultCursor, diskExtensionVersion } from "./config.ts"
 import { buildObservedContent, type ObservationPayload, type ToolContentPart } from "./format.ts"
 import { redactObservation, redactSecrets } from "./redact.ts"
 import { validateUploadFiles } from "./upload.ts"
@@ -70,20 +70,33 @@ const describe = (error: unknown) => (error instanceof Error ? error.message : S
 export const status = async (state: ToolState): Promise<ToolResult> => {
   try {
     const value = await state.channel.status()
+    const diskVersion = diskExtensionVersion()
+    const loadedVersion = value.extension?.versionName ?? value.extension?.version
+    const stale = value.connected && isStaleExtension(value.extension, diskVersion)
     const lines: string[] = []
     if (value.mode === "owner") lines.push(`bridge: listening on 127.0.0.1:${value.port}`)
     if (value.mode === "proxy") {
       const owner = value.owner ? ` (pid ${value.owner.pid})` : ""
       lines.push(`bridge: shared instance on 127.0.0.1:${value.port}${owner}`)
     }
-    if (value.mode === "unavailable")
+    if (value.mode === "unavailable") {
       lines.push(`bridge: unavailable — ${value.error ?? "no bridge owner"}`)
+      lines.push("hint: start the service with tabsmith service start (or tabsmith mcp)")
+    }
     if (value.mode !== "unavailable" && value.error) lines.push(`error: ${value.error}`)
     lines.push(`extension: ${value.connected ? "connected" : "not connected"}`)
     lines.push(`paired: ${value.paired ? "yes" : "no"}`)
-    if (value.extension?.version) lines.push(`extension version: ${value.extension.version}`)
-    if (value.connected && isStaleExtension(value.extension)) {
-      lines.push("extension is stale — reload Tabsmith Browser Bridge at chrome://extensions")
+    if (loadedVersion) lines.push(`extension loaded version: ${loadedVersion}`)
+    lines.push(`extension disk version: ${diskVersion}`)
+    if (stale) {
+      lines.push(
+        `extension is stale (loaded ${loadedVersion ?? "unknown"}, on disk ${diskVersion}) — run tabsmith extension reload or reload Tabsmith Browser Bridge at chrome://extensions`,
+      )
+    }
+    if (value.mode !== "unavailable" && !value.paired) {
+      lines.push("hint: run tabsmith pair or click Connect in Tabsmith Browser Bridge")
+    } else if (value.mode !== "unavailable" && !value.connected) {
+      lines.push("hint: check Chrome is open and click Reconnect in Tabsmith Browser Bridge")
     }
     const recent = value.events.slice(-6)
     if (recent.length > 0) lines.push("", "recent activity:", ...recent)
@@ -92,6 +105,9 @@ export const status = async (state: ToolState): Promise<ToolResult> => {
       port: value.port,
       connected: value.connected,
       paired: value.paired,
+      diskVersion,
+      stale,
+      ...(loadedVersion === undefined ? {} : { loadedVersion }),
       ...(value.owner === undefined ? {} : { owner: value.owner }),
       ...(value.error === undefined ? {} : { error: value.error }),
       ...(value.extension === undefined ? {} : { extension: value.extension }),

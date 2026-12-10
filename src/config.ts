@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import pkg from "../package.json" with { type: "json" }
@@ -66,6 +66,19 @@ export function storageFile(): string {
 export function extensionPath(): string {
   const checkout = path.resolve(import.meta.dir, "..", "extension")
   return existsSync(checkout) ? checkout : path.join(dataDir(), "extension")
+}
+
+export function diskExtensionVersion(): string {
+  try {
+    const manifestPath = path.join(extensionPath(), "manifest.json")
+    const parsed = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+      version?: string
+      version_name?: string
+    }
+    return parsed.version_name ?? parsed.version ?? VERSION
+  } catch {
+    return VERSION
+  }
 }
 
 export function uploadAllowlist(): string[] {

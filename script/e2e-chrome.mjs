@@ -384,9 +384,13 @@ const fixtureServer = Bun.serve({
   },
 })
 const fixtureUrl = `http://127.0.0.1:${fixtureServer.port}`
-const bridge = createBridge({
+let pairedToken
+let bridge = createBridge({
   port: PORT,
   extensionOrigin: `chrome-extension://${EXTENSION_ID}`,
+  onToken: (token) => {
+    pairedToken = token
+  },
   log: (message) => log("bridge:", message),
 })
 await bridge.start()
@@ -879,6 +883,23 @@ try {
     throw new Error(`expected idle debugger detach, still attached: ${JSON.stringify(afterIdle.attached)}`)
   }
   log("parallel sessions, multi-tab reads, clipboard lock, and idle debugger detach ok")
+
+  if (!pairedToken) throw new Error("paired token was not captured")
+  await bridge.stop()
+  bridge = createBridge({
+    port: PORT,
+    extensionOrigin: `chrome-extension://${EXTENSION_ID}`,
+    token: pairedToken,
+    log: (message) => log("bridge-restarted:", message),
+  })
+  await bridge.start()
+  const recoveredText = await bridge.request("page.text", { tabId: tabA.id })
+  if (!String(recoveredText.text ?? "").includes("TAB:A")) {
+    throw new Error(`read after service restart failed: ${JSON.stringify(recoveredText)}`)
+  }
+  const recoveredVersion = bridge.extension?.versionName ?? bridge.extension?.version
+  if (!recoveredVersion) throw new Error("reconnected extension did not report versionName")
+  log(`service restart recovery without re-pairing ok (version ${recoveredVersion})`)
 
   console.log("\nE2E OK")
 } finally {

@@ -23,7 +23,8 @@ const RECONNECT_ALARM = "tabsmith-browser-reconnect"
 
 let socket = null
 let pendingPairCode = null
-let reconnectDelay = 1000
+let reconnectDelay = 150
+let reconnectTimer = null
 let connecting = false
 let status = { phase: "idle", paired: false, connected: false, error: null, bridgePort: DEFAULT_PORT }
 
@@ -47,12 +48,21 @@ function send(payload) {
 }
 
 function hello() {
+  const manifest = chrome.runtime.getManifest()
   send({
     t: "hello",
-    version: chrome.runtime.getManifest().version,
+    version: manifest.version,
+    versionName: manifest.version_name ?? manifest.version,
     browser: navigator.userAgent,
     capabilities: ["page.text", "page.navigate", "page.pointer.selector", "page.screenshot"],
   })
+}
+
+function clearReconnectTimer() {
+  if (reconnectTimer !== null) {
+    clearTimeout(reconnectTimer)
+    reconnectTimer = null
+  }
 }
 
 async function connect() {
@@ -79,8 +89,11 @@ async function openSocket() {
   }
   socket = ws
 
+  let opened = false
   ws.onopen = () => {
-    reconnectDelay = 1000
+    opened = true
+    clearReconnectTimer()
+    reconnectDelay = 150
     publish({ connected: true, phase: token ? "connected" : "unpaired", error: null })
     if (pendingPairCode) {
       const code = pendingPairCode
@@ -140,8 +153,8 @@ async function openSocket() {
   ws.onclose = () => {
     if (socket !== ws) return
     socket = null
-    publish({ connected: false, phase: status.paired ? "unpaired" : "error" })
-    scheduleReconnect()
+    publish({ connected: false, phase: status.paired ? "reconnecting" : "unpaired" })
+    scheduleReconnect(opened ? 50 : undefined)
   }
 
   ws.onerror = () => {
@@ -150,10 +163,13 @@ async function openSocket() {
   }
 }
 
-function scheduleReconnect() {
-  setTimeout(() => {
+function scheduleReconnect(overrideMs) {
+  clearReconnectTimer()
+  const wait = typeof overrideMs === "number" ? overrideMs : reconnectDelay
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null
     void connect()
-  }, reconnectDelay)
+  }, wait)
   reconnectDelay = Math.min(reconnectDelay * 2, 30_000)
 }
 

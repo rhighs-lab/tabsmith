@@ -1,6 +1,12 @@
 import { randomBytes } from "node:crypto"
 import { Data, Effect } from "effect"
-import { type Bridge, createBridge, type ExtensionInfo, type PairingCode } from "./bridge.ts"
+import {
+  type Bridge,
+  createBridge,
+  type ExtensionInfo,
+  type PairingCode,
+  SAFE_RETRY_METHODS,
+} from "./bridge.ts"
 import {
   clearOwnerRecord,
   type OwnerRecord,
@@ -78,6 +84,7 @@ const parseExtensionInfo = (value: unknown): ExtensionInfo | undefined => {
   if (!isRecord(value)) return
   return {
     ...(typeof value.version === "string" ? { version: value.version } : {}),
+    ...(typeof value.versionName === "string" ? { versionName: value.versionName } : {}),
     ...(typeof value.browser === "string" ? { browser: value.browser } : {}),
     ...(Array.isArray(value.capabilities)
       ? {
@@ -249,8 +256,38 @@ export async function createBrowserChannelService(
     }
   }
 
-  const request = <T = unknown>(method: string, params?: unknown, timeoutMs?: number): Promise<T> =>
-    call(() => performRequest<T>(method, params, timeoutMs), RELOCATE_MS)
+  const request = async <T = unknown>(
+    method: string,
+    params?: unknown,
+    timeoutMs?: number,
+  ): Promise<T> => {
+    const hadLiveOwner = bridge !== undefined || record !== undefined
+    try {
+      return await performRequest<T>(method, params, timeoutMs)
+    } catch (cause) {
+      if (!(cause instanceof OwnerUnreachable)) throw cause
+      const recovered = await recover(RELOCATE_MS)
+      if (!hadLiveOwner) {
+        if (!recovered) {
+          throw new Error(
+            `browser bridge: service unavailable on 127.0.0.1:${options.port} — start it with tabsmith service start or tabsmith mcp (${cause.message})`,
+          )
+        }
+        return performRequest<T>(method, params, timeoutMs)
+      }
+      if (!SAFE_RETRY_METHODS.has(method)) {
+        throw new Error(
+          `browser bridge: service connection dropped during ${method}; the action may or may not have happened — check page state before retrying`,
+        )
+      }
+      if (!recovered) {
+        throw new Error(
+          `browser bridge: service unavailable on 127.0.0.1:${options.port} — start it with tabsmith service start or tabsmith mcp (${cause.message})`,
+        )
+      }
+      return performRequest<T>(method, params, timeoutMs)
+    }
+  }
 
   const pair = (): Promise<PairingCode> =>
     call(async () => {

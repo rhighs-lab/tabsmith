@@ -5,6 +5,7 @@ export type BridgeEvent = { readonly name: string; readonly data: unknown }
 
 export type ExtensionInfo = {
   readonly version?: string
+  readonly versionName?: string
   readonly browser?: string
   readonly capabilities?: readonly string[]
 }
@@ -23,6 +24,7 @@ export interface BridgeOptions {
   readonly onEvent?: (event: BridgeEvent) => void
   readonly authTimeoutMs?: number
   readonly requestTimeoutMs?: number
+  readonly reconnectWaitMs?: number
   readonly heartbeatMs?: number
   readonly staleMs?: number
   readonly now?: () => number
@@ -57,9 +59,20 @@ type SocketApproval = PairApproval<Bun.ServerWebSocket<SocketData>>
 
 const DEFAULT_AUTH_TIMEOUT_MS = 10_000
 const DEFAULT_REQUEST_TIMEOUT_MS = 15_000
+const DEFAULT_RECONNECT_WAIT_MS = 3_000
 const DEFAULT_HEARTBEAT_MS = 20_000
 const DEFAULT_STALE_MS = 60_000
 const PAIRING_TTL_MS = 300_000
+
+export const SAFE_RETRY_METHODS: ReadonlySet<string> = new Set([
+  "status",
+  "tabs.list",
+  "page.snapshot",
+  "page.text",
+  "page.screenshot",
+])
+
+class SocketDroppedError extends Error {}
 const FORWARDABLE = new Set([
   "tabs.list",
   "tabs.open",
@@ -84,9 +97,18 @@ export const EXTENSION_CAPABILITIES = [
   "page.screenshot",
 ] as const
 
-export const isStaleExtension = (extension: ExtensionInfo | undefined): boolean =>
-  extension !== undefined &&
-  EXTENSION_CAPABILITIES.some((cap) => !extension.capabilities?.includes(cap))
+export const isStaleExtension = (
+  extension: ExtensionInfo | undefined,
+  diskVersion?: string,
+): boolean => {
+  if (extension === undefined) return false
+  if (EXTENSION_CAPABILITIES.some((cap) => !extension.capabilities?.includes(cap))) return true
+  if (diskVersion !== undefined) {
+    const loaded = extension.versionName ?? extension.version
+    if (loaded !== undefined && loaded !== diskVersion) return true
+  }
+  return false
+}
 
 const STALE_FAILURE = /unknown method|before initialization/
 
@@ -129,6 +151,7 @@ export function createBridge(options: BridgeOptions): Bridge {
   const now = options.now ?? (() => Date.now())
   const authTimeoutMs = options.authTimeoutMs ?? DEFAULT_AUTH_TIMEOUT_MS
   const requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS
+  const reconnectWaitMs = options.reconnectWaitMs ?? DEFAULT_RECONNECT_WAIT_MS
   const heartbeatMs = options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS
   const staleMs = options.staleMs ?? DEFAULT_STALE_MS
   const log = options.log ?? (() => {})
@@ -141,8 +164,36 @@ export function createBridge(options: BridgeOptions): Bridge {
   let authedSocket: Bun.ServerWebSocket<SocketData> | undefined
   const pending = new Map<string, Pending>()
   const approvals = new Map<string, SocketApproval>()
+  const readyListeners = new Set<() => void>()
   const events: string[] = []
   let sequence = 0
+
+  const notifyReady = () => {
+    for (const listener of [...readyListeners]) listener()
+  }
+
+  const hasReadySocket = (capability: string | undefined): boolean => {
+    if (!authedSocket) return false
+    if (!capability) return true
+    return Boolean(extension?.capabilities?.includes(capability))
+  }
+
+  const waitForReconnect = (capability: string | undefined): Promise<boolean> => {
+    if (hasReadySocket(capability)) return Promise.resolve(true)
+    if (reconnectWaitMs <= 0) return Promise.resolve(false)
+    return new Promise<boolean>((resolve) => {
+      const done = (ok: boolean) => {
+        clearTimeout(timer)
+        readyListeners.delete(check)
+        resolve(ok)
+      }
+      const check = () => {
+        if (hasReadySocket(capability)) done(true)
+      }
+      const timer = setTimeout(() => done(hasReadySocket(capability)), reconnectWaitMs)
+      readyListeners.add(check)
+    })
+  }
 
   const record = (message: string) => {
     events.push(`${new Date().toISOString().slice(11, 19)} ${message}`)
@@ -198,6 +249,7 @@ export function createBridge(options: BridgeOptions): Bridge {
       failSocketPending(previous, new Error("browser bridge: extension connection replaced"))
       closeSocket(previous, 1001, "replaced by a new connection")
     }
+    notifyReady()
   }
 
   const issueToken = async (socket: Bun.ServerWebSocket<SocketData>): Promise<string> => {
@@ -278,11 +330,13 @@ export function createBridge(options: BridgeOptions): Bridge {
       case "hello":
         extension = {
           ...(typeof message.version === "string" ? { version: message.version } : {}),
+          ...(typeof message.versionName === "string" ? { versionName: message.versionName } : {}),
           ...(typeof message.browser === "string" ? { browser: message.browser } : {}),
           ...(Array.isArray(message.capabilities)
             ? { capabilities: message.capabilities.filter((item) => typeof item === "string") }
             : {}),
         }
+        notifyReady()
         return
       case "ping":
         send(socket, { t: "pong" })
@@ -328,9 +382,12 @@ export function createBridge(options: BridgeOptions): Bridge {
     return pairing
   }
 
-  const dispatch = <T>(method: string, params?: unknown, timeoutMs?: number): Promise<T> => {
-    const socket = authedSocket
-    if (!socket) return Promise.reject(new Error("browser bridge: extension not connected"))
+  const sendOnce = <T>(
+    socket: Bun.ServerWebSocket<SocketData>,
+    method: string,
+    params: unknown,
+    timeoutMs: number | undefined,
+  ): Promise<T> => {
     const capability = requiredCapability(method, params)
     if (capability && !extension?.capabilities?.includes(capability)) {
       return Promise.reject(staleExtensionError(capability, extension))
@@ -344,6 +401,38 @@ export function createBridge(options: BridgeOptions): Bridge {
       pending.set(id, { resolve: resolve as (value: unknown) => void, reject, timer, socket })
       send(socket, { t: "req", id, method, params })
     })
+  }
+
+  const disconnectedMessage = () =>
+    token
+      ? "browser bridge: extension not connected — check Chrome is open and click Reconnect in Tabsmith Browser Bridge"
+      : "browser bridge: extension not connected (not paired) — run tabsmith pair or click Connect in Tabsmith Browser Bridge"
+
+  const dispatch = async <T>(method: string, params?: unknown, timeoutMs?: number): Promise<T> => {
+    const safe = SAFE_RETRY_METHODS.has(method)
+    const capability = requiredCapability(method, params)
+    if (!authedSocket) {
+      if (!token) throw new Error(disconnectedMessage())
+      if (safe) await waitForReconnect(capability)
+      if (!authedSocket) throw new Error(disconnectedMessage())
+    }
+    try {
+      return await sendOnce<T>(authedSocket, method, params, timeoutMs)
+    } catch (error) {
+      if (!(error instanceof SocketDroppedError)) throw error
+      if (!safe) {
+        throw new Error(
+          `browser bridge: extension disconnected during ${method}; the action may or may not have happened — check page state before retrying`,
+        )
+      }
+      const reconnected = await waitForReconnect(capability)
+      if (!reconnected || !authedSocket) {
+        throw new Error(
+          "browser bridge: extension disconnected — check Chrome is open and click Reconnect in Tabsmith Browser Bridge",
+        )
+      }
+      return sendOnce<T>(authedSocket, method, params, timeoutMs)
+    }
   }
 
   const json = (payload: unknown, status = 200) => Response.json(payload, { status })
@@ -452,7 +541,7 @@ export function createBridge(options: BridgeOptions): Bridge {
               if (socket !== authedSocket) return
               authedSocket = undefined
               extension = undefined
-              failPending(new Error("browser bridge: extension disconnected"))
+              failPending(new SocketDroppedError("browser bridge: extension disconnected"))
             },
           },
         })

@@ -471,4 +471,74 @@ describe("bridge", () => {
     expect(body.ok).toBe(true)
     expect(body.result).toEqual({ reloading: true })
   })
+
+  test("retries a safe read once when the extension disconnects and reconnects", async () => {
+    const bridge = await start({ token: "t", reconnectWaitMs: 1500 })
+    const first = await connect(bridge.port)
+    first.send({ t: "auth", token: "t" })
+    await first.waitFor((message) => message.t === "auth-ok")
+    first.send({ t: "hello", version: "0.4.0", capabilities: [...EXTENSION_CAPABILITIES] })
+    await waitForExtension(bridge, (extension) => Boolean(extension.capabilities?.length))
+
+    const pending = bridge.request<{ text: string }>("page.text", { tabId: 1 })
+    await first.waitFor((message) => message.t === "req" && message.method === "page.text")
+    first.socket.close()
+
+    await Bun.sleep(40)
+    const second = await connect(bridge.port)
+    second.send({ t: "auth", token: "t" })
+    await second.waitFor((message) => message.t === "auth-ok")
+    second.send({ t: "hello", version: "0.4.0", capabilities: [...EXTENSION_CAPABILITIES] })
+    const retried = await second.waitFor(
+      (message) => message.t === "req" && message.method === "page.text",
+    )
+    second.send({ t: "res", id: retried.id, ok: true, result: { text: "recovered" } })
+    expect(await pending).toEqual({ text: "recovered" })
+  })
+
+  test("waits for reconnect when a safe read arrives while disconnected", async () => {
+    const bridge = await start({ token: "t", reconnectWaitMs: 1500 })
+    const pending = bridge.request<Array<{ id: number }>>("tabs.list")
+
+    await Bun.sleep(40)
+    const reconnected = await connect(bridge.port)
+    reconnected.send({ t: "auth", token: "t" })
+    await reconnected.waitFor((message) => message.t === "auth-ok")
+    reconnected.send({ t: "hello", version: "0.4.0", capabilities: [...EXTENSION_CAPABILITIES] })
+    const req = await reconnected.waitFor(
+      (message) => message.t === "req" && message.method === "tabs.list",
+    )
+    reconnected.send({ t: "res", id: req.id, ok: true, result: [{ id: 9 }] })
+    expect(await pending).toEqual([{ id: 9 }])
+  })
+
+  test("does not retry mutating actions and explains that the action may or may not have happened", async () => {
+    const bridge = await start({ token: "t", reconnectWaitMs: 500 })
+    const first = await connect(bridge.port)
+    first.send({ t: "auth", token: "t" })
+    await first.waitFor((message) => message.t === "auth-ok")
+    first.send({ t: "hello", version: "0.4.0", capabilities: [...EXTENSION_CAPABILITIES] })
+    await waitForExtension(bridge, (extension) => Boolean(extension.capabilities?.length))
+
+    const pending = bridge.request("page.pointer", { ref: "e1", click: true })
+    await first.waitFor((message) => message.t === "req" && message.method === "page.pointer")
+    first.socket.close()
+
+    await expect(pending).rejects.toThrow("may or may not have happened")
+  })
+
+  test("flags stale extensions when loaded version differs from disk version", () => {
+    expect(
+      isStaleExtension(
+        { version: "0.4.0", versionName: "0.4.0-rc.1", capabilities: [...EXTENSION_CAPABILITIES] },
+        "0.4.0-rc.1",
+      ),
+    ).toBe(false)
+    expect(
+      isStaleExtension(
+        { version: "0.3.9", versionName: "0.3.9", capabilities: [...EXTENSION_CAPABILITIES] },
+        "0.4.0-rc.1",
+      ),
+    ).toBe(true)
+  })
 })

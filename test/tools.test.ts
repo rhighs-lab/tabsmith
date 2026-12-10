@@ -312,4 +312,36 @@ describe("tools waitFor and cursor defaults", () => {
     const shots = await browser.screenshot(state, undefined, { tabIds: [10, 11] })
     expect(shots.content.filter((part) => part.type === "image")).toHaveLength(1)
   })
+
+  test("status reports loaded vs disk extension version and marks mismatch stale", async () => {
+    const channel: PromiseBrowserChannel = {
+      mode: "owner",
+      status: async () => ({
+        mode: "owner",
+        port: 47389,
+        connected: true,
+        paired: true,
+        extension: {
+          version: "0.1.0",
+          versionName: "0.1.0",
+          capabilities: ["page.text", "page.navigate", "page.pointer.selector", "page.screenshot"],
+        },
+        events: [],
+      }),
+      pair: async () => ({ code: "123456", expiresAt: Date.now() + 60_000 }),
+      request: async <T>(): Promise<T> => ({}) as T,
+      stop: async () => undefined,
+    }
+    const res = await browser.status({ channel })
+    expect(res.metadata.stale).toBe(true)
+    expect(res.metadata.loadedVersion).toBe("0.1.0")
+    expect(typeof res.metadata.diskVersion).toBe("string")
+    const textPart = res.content[0]
+    expect(textPart?.type).toBe("text")
+    if (textPart?.type === "text") {
+      expect(textPart.text).toContain("extension loaded version: 0.1.0")
+      expect(textPart.text).toContain("extension disk version:")
+      expect(textPart.text).toContain("extension is stale")
+    }
+  })
 })
