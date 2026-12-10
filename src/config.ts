@@ -7,13 +7,10 @@ export const APP_ID = "tabsmith"
 
 export const VERSION = pkg.version
 
-/** Loopback port for the extension bridge; TABSMITH_PORT overrides it (0 = ephemeral, tests). */
 export const DEFAULT_PORT = 47389
 
-/** Loopback port for the MCP HTTP endpoint; TABSMITH_MCP_PORT overrides it. */
 export const DEFAULT_MCP_PORT = 47390
 
-/** Stable across unpacked loads (pinned by the manifest "key"). */
 export const EXTENSION_ID = "moobnapcoklddmjmhbgpmpibpmjfimdd"
 
 export const EXTENSION_ORIGIN = `chrome-extension://${EXTENSION_ID}`
@@ -32,7 +29,6 @@ export function mcpPort(): number {
   return Number.isInteger(port) && port >= 0 && port < 65536 ? port : DEFAULT_MCP_PORT
 }
 
-/** Always loopback: the MCP endpoint is for local clients only. */
 export function mcpHost(): string {
   return "127.0.0.1"
 }
@@ -43,27 +39,30 @@ export function mcpPath(): string {
   return raw
 }
 
+export function defaultCursor(): boolean {
+  const raw = process.env.TABSMITH_CURSOR?.trim().toLowerCase()
+  if (raw === "0" || raw === "false" || raw === "off") return false
+  return true
+}
+
 export function dataDir(): string {
   const override = process.env.TABSMITH_DATA_DIR
   if (override) return override
   return path.join(os.homedir(), ".local", "share", APP_ID)
 }
 
-/** Bridge owner record shared by every local MCP client on this machine. */
 export function stateFile(): string {
   const override = process.env.TABSMITH_STATE_FILE
   if (override) return override
   return path.join(dataDir(), "browser-bridge-owner.json")
 }
 
-/** Extension token, pairing state, and other small values. */
 export function storageFile(): string {
   const override = process.env.TABSMITH_STORAGE_FILE
   if (override) return override
   return path.join(dataDir(), "state.json")
 }
 
-/** A compiled binary has no checkout beside it; install.sh puts the extension in the data dir. */
 export function extensionPath(): string {
   const checkout = path.resolve(import.meta.dir, "..", "extension")
   return existsSync(checkout) ? checkout : path.join(dataDir(), "extension")

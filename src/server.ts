@@ -23,8 +23,23 @@ const TOKEN_KEY = "extension-token"
 
 const asResult = (result: ToolResult) => ({ content: result.content })
 
-// MCP owns stdout; every runtime log goes to stderr.
 const log = (message: string) => console.error(`[tabsmith] ${message}`)
+
+const waitForSchema = z
+  .union([
+    z.string(),
+    z.object({
+      selector: z.string().optional().describe("CSS selector to wait for."),
+      text: z.string().optional().describe("Visible text string to wait for."),
+      url: z
+        .string()
+        .optional()
+        .describe("URL substring, glob (* wildcard), or /regex/ pattern to wait for."),
+      timeoutMs: z.number().int().positive().optional().describe("Timeout in milliseconds."),
+    }),
+  ])
+  .optional()
+  .describe("Wait for a selector, visible text, or URL pattern before returning.")
 
 const createState = async (): Promise<browser.ToolState> => {
   const storage = createFileStorage(storageFile())
@@ -128,10 +143,11 @@ export const createMcpServer = (state: browser.ToolState): McpServer => {
           .int()
           .optional()
           .describe("Tab id. Defaults to the last agent tab, then the active tab."),
+        waitFor: waitForSchema,
       },
       annotations: { readOnlyHint: true },
     },
-    async ({ tabId }) => asResult(await browser.snapshot(state, tabId)),
+    async ({ tabId, waitFor }) => asResult(await browser.snapshot(state, tabId, { waitFor })),
   )
 
   server.registerTool(
@@ -152,6 +168,11 @@ export const createMcpServer = (state: browser.ToolState): McpServer => {
         y: z.number().optional().describe("Viewport y coordinate."),
         click: z.boolean().optional().describe("Dispatch a real click after moving."),
         text: z.string().optional().describe("Type this text after moving or clicking."),
+        cursor: z
+          .boolean()
+          .optional()
+          .describe("Show animated cursor overlay (false skips animation delay)."),
+        waitFor: waitForSchema,
       },
     },
     async (input) => asResult(await browser.pointer(state, input)),
@@ -168,10 +189,11 @@ export const createMcpServer = (state: browser.ToolState): McpServer => {
           .int()
           .optional()
           .describe("Tab id. Defaults to the last agent tab, then the active tab."),
+        waitFor: waitForSchema,
       },
       annotations: { readOnlyHint: true },
     },
-    async ({ tabId }) => asResult(await browser.text(state, tabId)),
+    async ({ tabId, waitFor }) => asResult(await browser.text(state, tabId, { waitFor })),
   )
 
   server.registerTool(
@@ -186,9 +208,11 @@ export const createMcpServer = (state: browser.ToolState): McpServer => {
           .optional()
           .describe("Tab id. Defaults to the last agent tab, then the active tab."),
         url: z.string().describe("URL to load. Bare domains are prefixed with https://."),
+        waitFor: waitForSchema,
       },
     },
-    async ({ tabId, url }) => asResult(await browser.navigate(state, tabId, url)),
+    async ({ tabId, url, waitFor }) =>
+      asResult(await browser.navigate(state, tabId, url, { waitFor })),
   )
 
   server.registerTool(
@@ -202,10 +226,11 @@ export const createMcpServer = (state: browser.ToolState): McpServer => {
           .int()
           .optional()
           .describe("Tab id. Defaults to the last agent tab, then the active tab."),
+        waitFor: waitForSchema,
       },
       annotations: { readOnlyHint: true },
     },
-    async ({ tabId }) => asResult(await browser.screenshot(state, tabId)),
+    async ({ tabId, waitFor }) => asResult(await browser.screenshot(state, tabId, { waitFor })),
   )
 
   return server

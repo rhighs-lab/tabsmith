@@ -1,0 +1,105 @@
+import { afterEach, describe, expect, test } from "bun:test"
+import type { PromiseBrowserChannel } from "../src/channel.ts"
+import { defaultCursor } from "../src/config.ts"
+import * as browser from "../src/tools.ts"
+
+type RecordedCall = {
+  readonly method: string
+  readonly params: unknown
+  readonly timeoutMs: number | undefined
+}
+
+const makeChannel = (reply: (method: string, params: unknown) => unknown) => {
+  const calls: RecordedCall[] = []
+  const channel: PromiseBrowserChannel = {
+    mode: "owner",
+    status: async () => ({
+      mode: "owner",
+      port: 47389,
+      connected: true,
+      paired: true,
+      events: [],
+    }),
+    pair: async () => ({ code: "123456", expiresAt: Date.now() + 60_000 }),
+    request: async <T>(method: string, params?: unknown, timeoutMs?: number): Promise<T> => {
+      calls.push({ method, params, timeoutMs })
+      return reply(method, params) as T
+    },
+    stop: async () => undefined,
+  }
+  return { channel, calls }
+}
+
+afterEach(() => {
+  delete process.env.TABSMITH_CURSOR
+})
+
+describe("tools waitFor and cursor defaults", () => {
+  test("defaultCursor reads TABSMITH_CURSOR", () => {
+    expect(defaultCursor()).toBe(true)
+    process.env.TABSMITH_CURSOR = "0"
+    expect(defaultCursor()).toBe(false)
+    process.env.TABSMITH_CURSOR = "false"
+    expect(defaultCursor()).toBe(false)
+    process.env.TABSMITH_CURSOR = "1"
+    expect(defaultCursor()).toBe(true)
+  })
+
+  test("requestTimeoutFor expands timeout when waitFor is present", () => {
+    expect(browser.requestTimeoutFor(undefined)).toBeUndefined()
+    expect(browser.requestTimeoutFor("#ready")).toBe(20_000)
+    expect(browser.requestTimeoutFor({ selector: "#ready", timeoutMs: 25_000 })).toBe(35_000)
+  })
+
+  test("pointer forwards cursor setting and waitFor", async () => {
+    process.env.TABSMITH_CURSOR = "false"
+    const { channel, calls } = makeChannel(() => ({
+      tabId: 1,
+      x: 10,
+      y: 20,
+      clicked: true,
+      target: "Save",
+    }))
+    await browser.pointer(
+      { channel },
+      { tabId: 1, ref: "e1", click: true, waitFor: { selector: "#saved", timeoutMs: 12_000 } },
+    )
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.method).toBe("page.pointer")
+    expect(calls[0]?.params).toMatchObject({
+      tabId: 1,
+      ref: "e1",
+      click: true,
+      cursor: false,
+      waitFor: { selector: "#saved", timeoutMs: 12_000 },
+    })
+    expect(calls[0]?.timeoutMs).toBe(22_000)
+  })
+
+  test("navigate, snapshot, text, and screenshot forward waitFor", async () => {
+    const { channel, calls } = makeChannel((method) => {
+      if (method === "page.navigate") return { tabId: 1, url: "https://example.com", loaded: true }
+      if (method === "page.snapshot")
+        return { title: "T", url: "https://example.com", elements: [] }
+      if (method === "page.text") return { title: "T", url: "https://example.com", text: "ok" }
+      return { tabId: 1, data: "aGVsbG8=" }
+    })
+
+    const waitFor = { text: "Ready", timeoutMs: 9_000 }
+    await browser.navigate({ channel }, 1, "https://example.com", { waitFor })
+    await browser.snapshot({ channel }, 1, { waitFor })
+    await browser.text({ channel }, 1, { waitFor })
+    await browser.screenshot({ channel }, 1, { waitFor })
+
+    expect(calls.map((c) => c.method)).toEqual([
+      "page.navigate",
+      "page.snapshot",
+      "page.text",
+      "page.screenshot",
+    ])
+    for (const call of calls) {
+      expect(call.params).toMatchObject({ tabId: 1, waitFor })
+      expect(call.timeoutMs).toBe(19_000)
+    }
+  })
+})

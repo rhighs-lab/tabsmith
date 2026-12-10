@@ -109,6 +109,56 @@ const fixtureServer = Bun.serve({
         { headers: { "content-type": "text/html; charset=utf-8" } },
       )
     }
+    if (pathname === "/api/items") {
+      return new Promise((resolve) => {
+        setTimeout(() => {
+          resolve(
+            Response.json({
+              items: ["Alpha", "Beta"],
+            }),
+          )
+        }, 250)
+      })
+    }
+    if (pathname === "/spa") {
+      return new Response(
+        `<!doctype html><html><head><meta charset="utf-8"><title>SPA Settle</title></head><body>
+          <div id="app">Loading…</div>
+          <script>
+            fetch("/api/items")
+              .then((r) => r.json())
+              .then((data) => {
+                const app = document.getElementById("app")
+                app.textContent = ""
+                const btn = document.createElement("button")
+                btn.id = "spa-action"
+                btn.textContent = "Ready " + data.items.join(",")
+                btn.addEventListener("click", () => {
+                  btn.textContent = "Clicked fast"
+                })
+                app.appendChild(btn)
+              })
+          </script>
+        </body></html>`,
+        { headers: { "content-type": "text/html; charset=utf-8" } },
+      )
+    }
+    if (pathname === "/delayed") {
+      return new Response(
+        `<!doctype html><html><head><meta charset="utf-8"><title>Delayed</title></head><body>
+          <div id="stage">initial</div>
+          <script>
+            setTimeout(() => {
+              const el = document.createElement("div")
+              el.id = "late-badge"
+              el.textContent = "Appeared late"
+              document.getElementById("stage").appendChild(el)
+            }, 350)
+          </script>
+        </body></html>`,
+        { headers: { "content-type": "text/html; charset=utf-8" } },
+      )
+    }
     return new Response("not found", { status: 404 })
   },
 })
@@ -255,6 +305,50 @@ try {
     throw new Error(`click failed when cursor overlay threw: ${boText.text}`)
   }
   log("broken-overlay click ok")
+
+  await bridge.request("page.navigate", { tabId: tab.id, url: `${fixtureUrl}/spa` })
+  const spaSnap = await bridge.request("page.snapshot", { tabId: tab.id })
+  const spaBtn = spaSnap.elements.find((element) => element.text.includes("Ready Alpha,Beta"))
+  if (!spaBtn) {
+    throw new Error(`SPA did not settle before snapshot: ${JSON.stringify(spaSnap.elements)}`)
+  }
+  log("spa settle ok")
+
+  const fastStart = Date.now()
+  await bridge.request("page.pointer", {
+    tabId: tab.id,
+    ref: spaBtn.ref,
+    click: true,
+    cursor: false,
+  })
+  const fastElapsed = Date.now() - fastStart
+  if (fastElapsed >= 250) {
+    throw new Error(`cursor:false pointer too slow (${fastElapsed}ms)`)
+  }
+  const fastText = await bridge.request("page.text", { tabId: tab.id })
+  if (!String(fastText.text).includes("Clicked fast")) {
+    throw new Error(`cursor:false click did not fire: ${fastText.text}`)
+  }
+  log(`fast cursor:false click ok (${fastElapsed}ms)`)
+
+  await bridge.request("page.navigate", {
+    tabId: tab.id,
+    url: `${fixtureUrl}/delayed`,
+    waitFor: { selector: "#late-badge", text: "Appeared late", url: "*/delayed", timeoutMs: 3000 },
+  })
+  let waitFailed = false
+  try {
+    await bridge.request("page.snapshot", {
+      tabId: tab.id,
+      waitFor: { selector: "#never-exists", timeoutMs: 250 },
+    })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    if (!message.includes("#never-exists")) throw new Error(`unclear waitFor error: ${message}`)
+    waitFailed = true
+  }
+  if (!waitFailed) throw new Error("waitFor should have timed out for #never-exists")
+  log("waitFor match + timeout ok")
 
   console.log("\nE2E OK")
 } finally {

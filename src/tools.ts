@@ -1,5 +1,22 @@
 import { isStaleExtension } from "./bridge.ts"
 import type { PromiseBrowserChannel } from "./channel.ts"
+import { defaultCursor } from "./config.ts"
+
+export type WaitForInput =
+  | string
+  | {
+      readonly selector?: string | undefined
+      readonly text?: string | undefined
+      readonly url?: string | undefined
+      readonly timeoutMs?: number | undefined
+    }
+
+export const requestTimeoutFor = (waitFor?: WaitForInput): number | undefined => {
+  if (waitFor === undefined) return undefined
+  if (typeof waitFor === "string") return 20_000
+  const wait = waitFor.timeoutMs ?? 8_000
+  return Math.min(120_000, Math.max(15_000, wait + 10_000))
+}
 
 export type ToolState = {
   readonly channel: PromiseBrowserChannel
@@ -143,13 +160,18 @@ export const group = async (state: ToolState, tabId: number | undefined): Promis
 export const snapshot = async (
   state: ToolState,
   tabId: number | undefined,
+  options: { readonly waitFor?: WaitForInput | undefined } = {},
 ): Promise<ToolResult> => {
   try {
     const result = await state.channel.request<{
       title?: string
       url?: string
       elements?: SnapshotElement[]
-    }>("page.snapshot", { tabId })
+    }>(
+      "page.snapshot",
+      { tabId, ...(options.waitFor === undefined ? {} : { waitFor: options.waitFor }) },
+      requestTimeoutFor(options.waitFor),
+    )
     const elements = result.elements ?? []
     const lines = elements.map((element) => {
       const parts = [`[${element.ref ?? "?"}]`, element.tag ?? "?"]
@@ -182,16 +204,22 @@ export const pointer = async (
     y?: number | undefined
     click?: boolean | undefined
     text?: string | undefined
+    cursor?: boolean | undefined
+    waitFor?: WaitForInput | undefined
   },
 ): Promise<ToolResult> => {
   try {
+    const payload = {
+      ...input,
+      cursor: input.cursor ?? defaultCursor(),
+    }
     const result = await state.channel.request<{
       tabId?: number
       x?: number
       y?: number
       clicked?: boolean
       target?: string
-    }>("page.pointer", input)
+    }>("page.pointer", payload, requestTimeoutFor(input.waitFor))
     const action = result.clicked ? "Clicked" : "Moved the pointer to"
     const target = result.target ? ` — ${result.target}` : ""
     return ok(`${action} (${result.x}, ${result.y}) on tab [${result.tabId ?? "?"}]${target}`, {
@@ -202,13 +230,19 @@ export const pointer = async (
   }
 }
 
-export const text = async (state: ToolState, tabId: number | undefined): Promise<ToolResult> => {
+export const text = async (
+  state: ToolState,
+  tabId: number | undefined,
+  options: { readonly waitFor?: WaitForInput | undefined } = {},
+): Promise<ToolResult> => {
   try {
     const result = await state.channel.request<{ title?: string; url?: string; text?: string }>(
       "page.text",
       {
         tabId,
+        ...(options.waitFor === undefined ? {} : { waitFor: options.waitFor }),
       },
+      requestTimeoutFor(options.waitFor),
     )
     const body = (result.text ?? "").trim()
     const clipped =
@@ -232,14 +266,22 @@ export const navigate = async (
   state: ToolState,
   tabId: number | undefined,
   url: string | undefined,
+  options: { readonly waitFor?: WaitForInput | undefined } = {},
 ): Promise<ToolResult> => {
   try {
-    const result = await state.channel.request<{ tabId?: number; url?: string; loaded?: boolean }>(
+    const result = await state.channel.request<{
+      tabId?: number
+      url?: string
+      loaded?: boolean
+      settled?: boolean
+    }>(
       "page.navigate",
       {
         tabId,
         url,
+        ...(options.waitFor === undefined ? {} : { waitFor: options.waitFor }),
       },
+      requestTimeoutFor(options.waitFor),
     )
     const suffix = result.loaded === false ? " (still loading)" : ""
     return ok(`Navigated tab [${result.tabId ?? "?"}] to ${result.url ?? url ?? "?"}${suffix}`, {
@@ -253,11 +295,16 @@ export const navigate = async (
 export const screenshot = async (
   state: ToolState,
   tabId: number | undefined,
+  options: { readonly waitFor?: WaitForInput | undefined } = {},
 ): Promise<ToolResult> => {
   try {
     const result = await state.channel.request<{ tabId?: number; data?: string }>(
       "page.screenshot",
-      { tabId },
+      {
+        tabId,
+        ...(options.waitFor === undefined ? {} : { waitFor: options.waitFor }),
+      },
+      requestTimeoutFor(options.waitFor),
     )
     if (!result.data) return ok("Screenshot returned no data.", { tabId: result.tabId })
     return {

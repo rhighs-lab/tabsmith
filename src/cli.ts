@@ -23,7 +23,7 @@ const TOKEN_KEY = "extension-token"
 const log = (message: string) => console.error(`[tabsmith] ${message}`)
 const run = Effect.runPromise
 
-const BOOLEAN_FLAGS = new Set(["json", "click", "help", "stdio"])
+const BOOLEAN_FLAGS = new Set(["json", "click", "help", "stdio", "no-cursor"])
 
 type ParsedArgs = {
   readonly flags: Readonly<Record<string, string | true>>
@@ -91,7 +91,7 @@ Usage:
   tabsmith snapshot [--tab n]
                            List interactive elements with refs
   tabsmith pointer (--ref e1 | --selector css | --x n --y n)
-                   [--click] [--text s] [--tab n]
+                   [--click] [--text s] [--no-cursor] [--tab n]
                            Move, click, or type on the page
   tabsmith text [--tab n]  Read the visible page text
   tabsmith navigate <url> [--tab n]
@@ -108,11 +108,16 @@ Usage:
 Flags:
   --json                   Print tool results as JSON on stdout
   --out -                  Write the screenshot PNG to stdout
+  --wait-selector <css>    Wait until a CSS selector appears
+  --wait-text <text>       Wait until visible text appears
+  --wait-url <pattern>     Wait until the tab URL matches
+  --wait-timeout <ms>      Timeout for --wait-* flags (default 8000)
 
 Environment:
   TABSMITH_PORT            Bridge port (default 47389)
   TABSMITH_MCP_PORT        MCP HTTP port (default 47390)
   TABSMITH_MCP_PATH        MCP HTTP path (default /mcp)
+  TABSMITH_CURSOR          Set to 0 or false to disable cursor animation by default
   TABSMITH_DATA_DIR        State directory (default ~/.local/share/tabsmith)
   TABSMITH_STATE_FILE      Owner record path override
   TABSMITH_STORAGE_FILE    Token store path override
@@ -204,10 +209,30 @@ const stringFlag = (flags: ParsedArgs["flags"], name: string): string | undefine
   return raw === undefined || raw === true ? undefined : raw
 }
 
+const waitForFlags = (flags: ParsedArgs["flags"]): browser.WaitForInput | undefined => {
+  const selector = stringFlag(flags, "wait-selector")
+  const text = stringFlag(flags, "wait-text")
+  const url = stringFlag(flags, "wait-url")
+  const timeoutMs = numberFlag(flags, "wait-timeout")
+  if (selector === undefined && text === undefined && url === undefined) return undefined
+  return { selector, text, url, timeoutMs }
+}
+
+const cursorFlag = (flags: ParsedArgs["flags"]): boolean | undefined => {
+  if (flags["no-cursor"] === true) return false
+  const raw = flags.cursor
+  if (raw === undefined) return undefined
+  if (raw === true) return true
+  const normalized = raw.trim().toLowerCase()
+  if (normalized === "false" || normalized === "0" || normalized === "off") return false
+  if (normalized === "true" || normalized === "1" || normalized === "on") return true
+  throw new Error("--cursor must be true or false")
+}
+
 const screenshot = async (flags: ParsedArgs["flags"], tabId: number | undefined) => {
   const channel = await openChannel()
   try {
-    const result = await browser.screenshot({ channel }, tabId)
+    const result = await browser.screenshot({ channel }, tabId, { waitFor: waitForFlags(flags) })
     const error = errorOf(result)
     if (error !== undefined) {
       console.log(textOf(result))
@@ -387,10 +412,14 @@ const main = async () => {
       process.exitCode = await withTool(json, (state) => browser.group(state, tabId))
       return
     case "snapshot":
-      process.exitCode = await withTool(json, (state) => browser.snapshot(state, tabId))
+      process.exitCode = await withTool(json, (state) =>
+        browser.snapshot(state, tabId, { waitFor: waitForFlags(flags) }),
+      )
       return
     case "text":
-      process.exitCode = await withTool(json, (state) => browser.text(state, tabId))
+      process.exitCode = await withTool(json, (state) =>
+        browser.text(state, tabId, { waitFor: waitForFlags(flags) }),
+      )
       return
     case "navigate": {
       const url = positionals[0]
@@ -398,7 +427,9 @@ const main = async () => {
         process.exitCode = fail("navigate needs a URL")
         return
       }
-      process.exitCode = await withTool(json, (state) => browser.navigate(state, tabId, url))
+      process.exitCode = await withTool(json, (state) =>
+        browser.navigate(state, tabId, url, { waitFor: waitForFlags(flags) }),
+      )
       return
     }
     case "pointer": {
@@ -419,6 +450,8 @@ const main = async () => {
           y,
           click: flags.click === true,
           text: stringFlag(flags, "text"),
+          cursor: cursorFlag(flags),
+          waitFor: waitForFlags(flags),
         }),
       )
       return

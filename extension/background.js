@@ -1,3 +1,12 @@
+import { attached, cdp, clearInflight, delay, ensureAttached, evaluate, runInPage } from "./cdp.js"
+import {
+  isSameDocumentNavigation,
+  settlePage,
+  waitForCondition,
+  waitForLoad,
+  waitForNextComplete,
+} from "./settle.js"
+
 const DEFAULT_PORT = 47389
 const RECONNECT_ALARM = "tabsmith-browser-reconnect"
 const GROUP_TITLE = "Tabsmith"
@@ -9,10 +18,6 @@ let reconnectDelay = 1000
 let connecting = false
 let lastAgentTabId = null
 let status = { phase: "idle", paired: false, connected: false, error: null, bridgePort: DEFAULT_PORT }
-
-const attached = new Set()
-
-const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 async function settings() {
   const stored = await chrome.storage.local.get(["port", "token"])
@@ -198,65 +203,6 @@ async function ensureGroup(windowId, tabId) {
   return groupId
 }
 
-async function ensureAttached(tabId) {
-  if (attached.has(tabId)) return
-  try {
-    await chrome.debugger.attach({ tabId }, "1.3")
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    if (!message.includes("Another debugger is already attached")) {
-      throw new Error(`cannot attach to tab ${tabId}: ${message}`)
-    }
-  }
-  attached.add(tabId)
-}
-
-chrome.debugger.onDetach.addListener((source) => {
-  if (typeof source.tabId === "number") attached.delete(source.tabId)
-})
-chrome.tabs.onRemoved.addListener((tabId) => attached.delete(tabId))
-
-function cdp(tabId, method, params = {}) {
-  return chrome.debugger.sendCommand({ tabId }, method, params)
-}
-
-async function waitForLoad(tabId, timeoutMs = 8000) {
-  const tab = await chrome.tabs.get(tabId).catch(() => null)
-  if (tab?.status === "complete") return true
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => {
-      chrome.tabs.onUpdated.removeListener(listener)
-      resolve(false)
-    }, timeoutMs)
-    const listener = (id, info) => {
-      if (id !== tabId || info.status !== "complete") return
-      clearTimeout(timer)
-      chrome.tabs.onUpdated.removeListener(listener)
-      resolve(true)
-    }
-    chrome.tabs.onUpdated.addListener(listener)
-  })
-}
-
-async function evaluate(tabId, expression, awaitPromise = false) {
-  const result = await cdp(tabId, "Runtime.evaluate", { expression, awaitPromise, returnByValue: true })
-  if (result.exceptionDetails) {
-    const detail = result.exceptionDetails
-    throw new Error(detail.exception?.description ?? detail.text ?? "page evaluation failed")
-  }
-  return result.result?.value
-}
-
-async function injectedScript(name) {
-  const response = await fetch(chrome.runtime.getURL(`injected/${name}.js`), { cache: "no-store" })
-  if (!response.ok) throw new Error(`injected script ${name} failed (${response.status})`)
-  return response.text()
-}
-
-async function runInPage(tabId, name) {
-  return evaluate(tabId, await injectedScript(name))
-}
-
 async function moveCursor(tabId, x, y, label) {
   try {
     await runInPage(tabId, "cursor")
@@ -284,9 +230,10 @@ async function pointer(params) {
   const tabId = tab.id
   await ensureAttached(tabId)
   const point = await resolvePoint(tabId, params)
+  const useCursor = params?.cursor !== false
 
-  const cursorShown = await moveCursor(tabId, point.x, point.y, point.label)
-  if (cursorShown) await delay(460)
+  const cursorShown = useCursor ? await moveCursor(tabId, point.x, point.y, point.label) : false
+  if (cursorShown) await delay(420)
   await cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y })
 
   let clicked = false
@@ -299,7 +246,7 @@ async function pointer(params) {
       button: "left",
       clickCount: 1,
     })
-    await delay(40)
+    await delay(useCursor ? 40 : 15)
     await cdp(tabId, "Input.dispatchMouseEvent", {
       type: "mouseReleased",
       x: point.x,
@@ -308,12 +255,16 @@ async function pointer(params) {
       clickCount: 1,
     })
     clicked = true
-    await delay(250)
+    await delay(useCursor ? 150 : 20)
     await waitForLoad(tabId)
   }
 
   if (typeof params?.text === "string" && params.text.length > 0) {
     await cdp(tabId, "Input.insertText", { text: params.text })
+  }
+
+  if (params?.waitFor) {
+    await waitForCondition(tabId, params.waitFor)
   }
 
   return { tabId, x: point.x, y: point.y, clicked, target: point.label }
@@ -341,9 +292,19 @@ async function resolvePoint(tabId, params) {
     `(async () => {
       const el = ${finder}
       if (!el) return null
-      el.scrollIntoView({ block: "center", inline: "center" })
-      await new Promise((resolve) => setTimeout(resolve, 160))
-      const rect = el.getBoundingClientRect()
+      let rect = el.getBoundingClientRect()
+      const inView =
+        rect.width > 0 &&
+        rect.height > 0 &&
+        rect.top >= 0 &&
+        rect.left >= 0 &&
+        rect.bottom <= window.innerHeight &&
+        rect.right <= window.innerWidth
+      if (!inView) {
+        el.scrollIntoView({ block: "center", inline: "center" })
+        await new Promise((resolve) => setTimeout(resolve, 60))
+        rect = el.getBoundingClientRect()
+      }
       return {
         x: Math.round(rect.left + rect.width / 2),
         y: Math.round(rect.top + rect.height / 2),
@@ -359,7 +320,10 @@ async function resolvePoint(tabId, params) {
 async function snapshot(params) {
   const tab = await resolveTab(params?.tabId)
   const tabId = tab.id
+  await waitForLoad(tabId)
   await ensureAttached(tabId)
+  if (params?.settle !== false) await settlePage(tabId, { maxWaitMs: 1500 })
+  if (params?.waitFor) await waitForCondition(tabId, params.waitFor)
   return runInPage(tabId, "snapshot")
 }
 
@@ -411,25 +375,41 @@ async function handleRequest(method, params) {
       const tab = await resolveTab(params?.tabId)
       await waitForLoad(tab.id)
       await ensureAttached(tab.id)
+      if (params?.settle !== false) await settlePage(tab.id, { maxWaitMs: 1500 })
+      if (params?.waitFor) await waitForCondition(tab.id, params.waitFor)
+      const current = await chrome.tabs.get(tab.id).catch(() => tab)
       const text = await evaluate(
         tab.id,
         `(() => { const body = document.body; if (!body) return ""; return String(body.innerText || "").slice(0, 12000) })()`,
       )
-      return { title: tab.title ?? "", url: tab.url ?? "", text: text ?? "" }
+      return { title: current.title ?? "", url: current.url ?? "", text: text ?? "" }
     }
     case "page.navigate": {
       const tab = await resolveTab(params?.tabId)
       const raw = String(params?.url ?? "").trim()
       if (!raw) throw new Error("navigate needs a url")
       const url = /^[a-z][a-z0-9+.-]*:/i.test(raw) ? raw : `https://${raw}`
+      await ensureAttached(tab.id).catch(() => false)
+      clearInflight(tab.id)
+      const sameDoc = isSameDocumentNavigation(tab.url ?? "", url)
+      const waitComplete =
+        sameDoc || (tab.url === url && url === "about:blank")
+          ? null
+          : waitForNextComplete(tab.id)
       await chrome.tabs.update(tab.id, { url })
-      const loaded = await waitForLoad(tab.id)
-      return { tabId: tab.id, url, loaded }
+      const loaded = waitComplete ? await waitComplete : true
+      await ensureAttached(tab.id)
+      const settled = await settlePage(tab.id, { maxWaitMs: 2500 })
+      if (params?.waitFor) await waitForCondition(tab.id, params.waitFor)
+      const updated = await chrome.tabs.get(tab.id).catch(() => tab)
+      return { tabId: tab.id, url: updated.url ?? url, loaded, settled }
     }
     case "page.screenshot": {
       const tab = await resolveTab(params?.tabId)
       await waitForLoad(tab.id)
       await ensureAttached(tab.id)
+      if (params?.settle !== false) await settlePage(tab.id, { maxWaitMs: 1500 })
+      if (params?.waitFor) await waitForCondition(tab.id, params.waitFor)
       const shot = await cdp(tab.id, "Page.captureScreenshot", { format: "png" })
       return { tabId: tab.id, data: shot.data }
     }

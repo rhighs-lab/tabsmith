@@ -44,24 +44,19 @@ type BrowserChannelService = {
 export interface ChannelOptions {
   readonly port: number
   readonly extensionOrigin: string
-  /** Owner record shared by every local MCP server on this machine. */
   readonly stateFile: string
-  /** Reads the current extension token (plugin storage) whenever the owner bridge is (re)created. */
   readonly readExtensionToken?: () => Promise<string | undefined>
   readonly onToken?: (token: string) => void | Promise<void>
   readonly location?: string
-  /** How long to keep trying to bind or find an owner before settling. */
   readonly resolveMs?: number
   readonly log?: (message: string) => void
 }
 
 const RESOLVE_STEP_MS = 250
 const DEFAULT_RESOLVE_MS = 5_000
-/** Budget for relocating the bridge when the current owner goes away. */
 const RELOCATE_MS = 1_500
 const PROBE_TIMEOUT_MS = 1_500
 const REQUEST_TIMEOUT_MS = 15_000
-/** How often a settled unavailable channel may retry before the next call fails fast. */
 const UNAVAILABLE_RETRY_MS = 10_000
 
 const describe = (error: unknown): string =>
@@ -94,7 +89,6 @@ const parseExtensionInfo = (value: unknown): ExtensionInfo | undefined => {
   }
 }
 
-/** The current owner bridge is gone; the caller may retry after relocating. */
 class OwnerUnreachable extends Error {}
 
 type RpcOutcome =
@@ -212,7 +206,6 @@ export async function createBrowserChannelService(
     }
   }
 
-  // One relocation at a time; a failed pass keeps the previous error in place.
   const recover = (budgetMs: number): Promise<boolean> => {
     if (recovering) return recovering
     const attempt = settle(budgetMs).finally(() => {
@@ -230,7 +223,7 @@ export async function createBrowserChannelService(
   ): Promise<T> => {
     const outcome = await rpc(
       target,
-      { op: "request", method, params },
+      { op: "request", method, params, ...(timeoutMs === undefined ? {} : { timeoutMs }) },
       (timeoutMs ?? REQUEST_TIMEOUT_MS) + 5_000,
     )
     if (outcome.kind === "result") return outcome.value as T
@@ -403,8 +396,6 @@ export type PromiseBrowserChannel = {
   stop(): Promise<void>
 }
 
-// The MCP SDK, CLI, and tests are promise-based. This adapter is the one edge
-// where the channel's Effect surface is run; new code should use the Effect API.
 export const asPromiseChannel = (channel: BrowserChannel): PromiseBrowserChannel => ({
   get mode() {
     return channel.mode

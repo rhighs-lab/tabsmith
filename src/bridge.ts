@@ -383,8 +383,12 @@ export function createBridge(options: BridgeOptions): Bridge {
       const method = typeof body.method === "string" ? body.method : ""
       if (!FORWARDABLE.has(method))
         return json({ ok: false, error: `method not allowed: ${method}` }, 400)
+      const timeoutMs =
+        typeof body.timeoutMs === "number" && Number.isFinite(body.timeoutMs) && body.timeoutMs > 0
+          ? Math.min(Math.round(body.timeoutMs), 120_000)
+          : undefined
       try {
-        return json({ ok: true, result: await dispatch(method, body.params) })
+        return json({ ok: true, result: await dispatch(method, body.params, timeoutMs) })
       } catch (error) {
         return json({ ok: false, error: describe(error) })
       }
