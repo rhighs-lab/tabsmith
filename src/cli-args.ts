@@ -1,5 +1,11 @@
 import { VERSION } from "./config.ts"
-import type { DialogActionInput, DialogPolicyInput, ObserveMode, WaitForInput } from "./tools.ts"
+import type {
+  ConsoleLevelInput,
+  DialogActionInput,
+  DialogPolicyInput,
+  ObserveMode,
+  WaitForInput,
+} from "./tools.ts"
 
 const BOOLEAN_FLAGS = new Set([
   "json",
@@ -16,6 +22,8 @@ const BOOLEAN_FLAGS = new Set([
   "all",
   "accept",
   "dismiss",
+  "clear",
+  "failed",
 ])
 
 export type ParsedArgs = {
@@ -117,6 +125,22 @@ export const dialogPolicyFlag = (flags: ParsedArgs["flags"]): DialogPolicyInput 
   throw new Error("--policy must be accept, dismiss, or none")
 }
 
+export const consoleLevelFlag = (flags: ParsedArgs["flags"]): ConsoleLevelInput | undefined => {
+  const raw = stringFlag(flags, "level")
+  if (raw === undefined) return undefined
+  if (
+    raw === "all" ||
+    raw === "error" ||
+    raw === "warn" ||
+    raw === "info" ||
+    raw === "log" ||
+    raw === "debug"
+  ) {
+    return raw
+  }
+  throw new Error("--level must be all, error, warn, info, log, or debug")
+}
+
 export const usage = `tabsmith ${VERSION}
 
 Usage:
@@ -142,6 +166,10 @@ Usage:
                            Press a named key or chord (Enter, ArrowDown, Meta+A)
   tabsmith dialog [--accept | --dismiss] [--prompt text] [--policy accept|dismiss|none] [--tab n]
                            Inspect or handle an open JS alert/confirm/prompt dialog
+  tabsmith console [--level error|warn|info|log|debug] [--filter text] [--limit n] [--clear] [--tab n | --tabs n,m]
+                           Read buffered browser console logs and exceptions
+  tabsmith network [--failed] [--status-min n] [--type Fetch,XHR] [--url text] [--limit n] [--clear] [--tab n | --tabs n,m]
+                           Read buffered browser network requests
   tabsmith upload <file...> [--ref e1 | --selector css] [--observe mode] [--tab n]
                            Attach allow-listed local file(s) to a file input
   tabsmith batch (--steps json | --file path) [--observe mode] [--timeout ms] [--tab n]

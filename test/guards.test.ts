@@ -25,6 +25,8 @@ const tools = [
   "browser_pointer",
   "browser_key",
   "browser_dialog",
+  "browser_console",
+  "browser_network",
   "browser_upload",
   "browser_batch",
   "browser_fill",

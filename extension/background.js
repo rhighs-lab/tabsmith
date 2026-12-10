@@ -36,6 +36,7 @@ import {
   resolveTab,
   withTabLock,
 } from "./tabs.js"
+import { readConsole, readNetwork } from "./telemetry.js"
 
 const DEFAULT_PORT = 47389
 const RECONNECT_ALARM = "tabsmith-browser-reconnect"
@@ -293,6 +294,16 @@ async function screenshotOne(tabId, params) {
   return captureScreenshot(tabId, { annotate: params?.annotate === true })
 }
 
+async function consoleOne(tabId, params) {
+  await ensureAttached(tabId)
+  return readConsole(tabId, params ?? {})
+}
+
+async function networkOne(tabId, params) {
+  await ensureAttached(tabId)
+  return readNetwork(tabId, params ?? {})
+}
+
 async function runAcrossTabs(tabIds, runner) {
   const results = await Promise.all(
     tabIds.map(async (rawId) => {
@@ -393,6 +404,16 @@ async function handleRequest(method, params) {
           observeTab,
         }),
       )
+    case "page.console":
+      if (Array.isArray(params?.tabIds) && params.tabIds.length > 0) {
+        return runAcrossTabs(params.tabIds, (tabId) => consoleOne(tabId, params))
+      }
+      return withResolvedTab(params, (tab) => consoleOne(tab.id, params))
+    case "page.network":
+      if (Array.isArray(params?.tabIds) && params.tabIds.length > 0) {
+        return runAcrossTabs(params.tabIds, (tabId) => networkOne(tabId, params))
+      }
+      return withResolvedTab(params, (tab) => networkOne(tab.id, params))
     case "page.screenshot":
       if (Array.isArray(params?.tabIds) && params.tabIds.length > 0) {
         return runAcrossTabs(params.tabIds, (tabId) => screenshotOne(tabId, params))

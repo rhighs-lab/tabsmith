@@ -24,7 +24,14 @@ export {
   type FillFieldInput,
   fill,
 } from "./tools-batch.ts"
-export { type DialogActionInput, type DialogPolicyInput, dialog } from "./tools-inspect.ts"
+export {
+  type ConsoleLevelInput,
+  consoleLogs,
+  type DialogActionInput,
+  type DialogPolicyInput,
+  dialog,
+  networkLogs,
+} from "./tools-inspect.ts"
 export { close, open, screenshot, snapshot, text } from "./tools-read.ts"
 
 export type WaitForInput =

@@ -400,6 +400,28 @@ const fixtureServer = Bun.serve({
         { headers: { "content-type": "text/html; charset=utf-8" } },
       )
     }
+    if (pathname === "/api/ok-200") {
+      return Response.json({ ok: true })
+    }
+    if (pathname === "/api/fail-500") {
+      return Response.json({ error: "boom" }, { status: 500 })
+    }
+    if (pathname === "/telemetry") {
+      return new Response(
+        `<!doctype html><html><head><meta charset="utf-8"><title>Telemetry Test</title></head><body>
+          <div id="tel-status">loading</div>
+          <script>
+            console.log("telemetry-boot")
+            console.error("telemetry-boom")
+            setTimeout(() => { throw new Error("uncaught-telemetry-err") }, 15)
+            Promise.all([fetch("/api/ok-200"), fetch("/api/fail-500")]).then(() => {
+              document.getElementById("tel-status").textContent = "telemetry-done"
+            })
+          </script>
+        </body></html>`,
+        { headers: { "content-type": "text/html; charset=utf-8" } },
+      )
+    }
     return new Response("not found", { status: 404 })
   },
 })
@@ -974,6 +996,41 @@ try {
     throw new Error(`inline prompt dialog failed: ${JSON.stringify(promptClick)}`)
   }
   log("native JS dialogs (non-hanging pending confirm, fail-fast read, inline prompt) ok")
+
+  await bridge.request("page.console", { tabId: tab.id, clear: true })
+  await bridge.request("page.network", { tabId: tab.id, clear: true })
+  await bridge.request("page.navigate", {
+    tabId: tab.id,
+    url: `${fixtureUrl}/telemetry`,
+    waitFor: { text: "telemetry-done", timeoutMs: 3000 },
+  })
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  const consoleErrors = await bridge.request("page.console", {
+    tabId: tab.id,
+    level: "error",
+    clear: true,
+  })
+  const errTexts = (consoleErrors.entries ?? []).map((entry) => entry.text).join("\n")
+  if (!errTexts.includes("telemetry-boom") || !errTexts.includes("uncaught-telemetry-err")) {
+    throw new Error(`console telemetry missed errors: ${JSON.stringify(consoleErrors)}`)
+  }
+  const afterClearConsole = await bridge.request("page.console", { tabId: tab.id })
+  if ((afterClearConsole.entries ?? []).length !== 0) {
+    throw new Error(`console clear did not empty buffer: ${JSON.stringify(afterClearConsole)}`)
+  }
+  const failedNet = await bridge.request("page.network", {
+    tabId: tab.id,
+    failedOnly: true,
+    type: "Fetch",
+  })
+  const failedUrls = (failedNet.entries ?? []).map((entry) => `${entry.status}:${entry.url}`)
+  if (!failedUrls.some((item) => item.startsWith("500:") && item.includes("/api/fail-500"))) {
+    throw new Error(`network telemetry missed 500 fetch: ${JSON.stringify(failedNet)}`)
+  }
+  if (failedUrls.some((item) => item.includes("/api/ok-200"))) {
+    throw new Error(`failedOnly included 200 fetch: ${JSON.stringify(failedNet)}`)
+  }
+  log("console and network telemetry (errors, uncaught exception, failedOnly filter, clear) ok")
 
   if (!pairedToken) throw new Error("paired token was not captured")
   await bridge.stop()

@@ -1,29 +1,15 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
-import { Effect } from "effect"
 import { z } from "zod"
-import { bestEffort } from "./best-effort.ts"
-import { asPromiseChannel, createBrowserChannel } from "./channel.ts"
-import {
-  bridgePort,
-  EXTENSION_ORIGIN,
-  keepTabsOnClose,
-  stateFile,
-  storageFile,
-  VERSION,
-} from "./config.ts"
-import { type HttpServer, startHttpServer } from "./http.ts"
-import { createFileStorage } from "./storage.ts"
+import { VERSION } from "./config.ts"
 import type { ToolResult } from "./tools.ts"
 import * as browser from "./tools.ts"
 
 export type { HttpServer } from "./http.ts"
-
-const TOKEN_KEY = "extension-token"
+export { serveHttp, startHttp, startStdio } from "./runtime.ts"
 
 const asResult = (result: ToolResult) => ({ content: result.content })
 
-const log = (message: string) => console.error(`[tabsmith] ${message}`)
+export const logServer = (message: string): void => console.error(`[tabsmith] ${message}`)
 
 const tabIdField = z
   .number()
@@ -112,29 +98,6 @@ const batchStepSchema = z.object({
   dialog: dialogField,
   dialogPrompt: dialogPromptField,
 })
-
-const createState = async (): Promise<browser.ToolState> => {
-  const storage = createFileStorage(storageFile())
-  const channel = asPromiseChannel(
-    await Effect.runPromise(
-      createBrowserChannel({
-        port: bridgePort(),
-        extensionOrigin: EXTENSION_ORIGIN,
-        stateFile: stateFile(),
-        location: process.cwd(),
-        log,
-        readExtensionToken: async () => {
-          const stored = await storage.get(TOKEN_KEY)
-          return typeof stored === "string" && stored.length > 0 ? stored : undefined
-        },
-        onToken: async (value) => {
-          await storage.set(TOKEN_KEY, value)
-        },
-      }),
-    ),
-  )
-  return { channel }
-}
 
 export const createMcpServer = (sharedState: browser.ToolState, sessionId?: string): McpServer => {
   const state: browser.ToolState =
@@ -345,6 +308,72 @@ export const createMcpServer = (sharedState: browser.ToolState, sessionId?: stri
   )
 
   server.registerTool(
+    "browser_console",
+    {
+      title: "Read console logs",
+      description:
+        "Read buffered browser console logs and uncaught exceptions captured from one or more tabs, with secrets redacted by default.",
+      inputSchema: {
+        tabId: tabIdField,
+        tabIds: tabIdsField,
+        level: z
+          .enum(["all", "error", "warn", "info", "log", "debug"])
+          .optional()
+          .describe("Filter by console level."),
+        filter: z.string().optional().describe("Case-insensitive substring filter on message/URL."),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(200)
+          .optional()
+          .describe("Max recent entries (default 50)."),
+        clear: z.boolean().optional().describe("Clear the tab console buffer after reading."),
+        reveal: revealField,
+      },
+      annotations: { readOnlyHint: true },
+    },
+    async (input) => asResult(await browser.consoleLogs(state, input)),
+  )
+
+  server.registerTool(
+    "browser_network",
+    {
+      title: "Read network requests",
+      description:
+        "Read buffered network requests (method, URL, status, duration, failures) captured from one or more tabs.",
+      inputSchema: {
+        tabId: tabIdField,
+        tabIds: tabIdsField,
+        failedOnly: z.boolean().optional().describe("Return only 4xx/5xx or failed requests."),
+        statusMin: z
+          .number()
+          .int()
+          .min(100)
+          .max(599)
+          .optional()
+          .describe("Minimum HTTP status code."),
+        type: z
+          .string()
+          .optional()
+          .describe('Resource type filter, e.g. "Fetch", "XHR", or "Fetch,XHR".'),
+        urlFilter: z.string().optional().describe("Case-insensitive substring filter on URL."),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(200)
+          .optional()
+          .describe("Max recent entries (default 50)."),
+        clear: z.boolean().optional().describe("Clear the tab network buffer after reading."),
+        reveal: revealField,
+      },
+      annotations: { readOnlyHint: true },
+    },
+    async (input) => asResult(await browser.networkLogs(state, input)),
+  )
+
+  server.registerTool(
     "browser_upload",
     {
       title: "Upload local files",
@@ -514,50 +543,4 @@ export const createMcpServer = (sharedState: browser.ToolState, sessionId?: stri
   )
 
   return server
-}
-
-export async function startStdio(): Promise<void> {
-  const state = await createState()
-  const sessionId = crypto.randomUUID()
-  const server = createMcpServer(state, sessionId)
-  const transport = new StdioServerTransport()
-  await server.connect(transport)
-  log(
-    `MCP server ready on stdio (bridge port ${state.channel.mode === "unavailable" ? "unavailable" : bridgePort()})`,
-  )
-
-  let closing = false
-  const shutdown = async () => {
-    if (closing) return
-    closing = true
-    if (!keepTabsOnClose()) {
-      await bestEffort("closing stdio session tabs", () =>
-        state.channel.request("session.close", { sessionId }, 4_000),
-      )
-    }
-    await bestEffort("stopping the channel", () => state.channel.stop())
-    await bestEffort("closing the MCP server", () => server.close())
-    process.exit(0)
-  }
-  transport.onclose = () => {
-    void shutdown()
-  }
-  process.on("SIGINT", () => void shutdown())
-  process.on("SIGTERM", () => void shutdown())
-}
-
-export const serveHttp = (
-  options: { readonly port?: number; readonly path?: string } = {},
-): Promise<HttpServer> => startHttpServer(createState, createMcpServer, options)
-
-export async function startHttp(): Promise<void> {
-  const server = await serveHttp()
-  log(`MCP server ready over HTTP at ${server.url}`)
-
-  const shutdown = async () => {
-    await server.stop()
-    process.exit(0)
-  }
-  process.on("SIGINT", shutdown)
-  process.on("SIGTERM", shutdown)
 }

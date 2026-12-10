@@ -4,7 +4,7 @@ import {
   formatDialogLine,
   type ObservationPayload,
 } from "./format.ts"
-import { redactDialog, redactObservation } from "./redact.ts"
+import { redactDialog, redactObservation, redactSecrets } from "./redact.ts"
 import {
   type ObserveMode,
   requestTimeoutFor,
@@ -15,6 +15,50 @@ import {
 
 export type DialogActionInput = "accept" | "dismiss"
 export type DialogPolicyInput = "accept" | "dismiss" | "none"
+export type ConsoleLevelInput = "all" | "error" | "warn" | "info" | "log" | "debug"
+
+type ConsoleEntry = {
+  readonly level?: string
+  readonly text?: string
+  readonly url?: string
+  readonly line?: number
+  readonly timestamp?: number
+}
+
+type ConsolePayload = {
+  readonly tabId?: number
+  readonly entries?: readonly ConsoleEntry[]
+  readonly total?: number
+  readonly buffered?: number
+  readonly truncated?: boolean
+}
+
+type NetworkEntry = {
+  readonly requestId?: string
+  readonly method?: string
+  readonly url?: string
+  readonly type?: string
+  readonly status?: number
+  readonly statusText?: string
+  readonly mimeType?: string
+  readonly durationMs?: number
+  readonly bytes?: number
+  readonly failed?: boolean
+  readonly errorText?: string
+  readonly timestamp?: number
+}
+
+type NetworkPayload = {
+  readonly tabId?: number
+  readonly entries?: readonly NetworkEntry[]
+  readonly total?: number
+  readonly buffered?: number
+  readonly truncated?: boolean
+}
+
+type MultiTabEntry<T> =
+  | ({ readonly tabId: number; readonly ok: true } & T)
+  | { readonly tabId: number; readonly ok: false; readonly error?: string }
 
 const sessionField = (state: ToolState) =>
   state.sessionId === undefined ? {} : { sessionId: state.sessionId }
@@ -82,6 +126,173 @@ export const dialog = async (
     return {
       content: [{ type: "text", text: `Cannot handle dialog: ${describe(error)}` }],
       metadata: { error: describe(error) },
+    }
+  }
+}
+
+const redactConsoleEntry = (entry: ConsoleEntry): ConsoleEntry => ({
+  ...entry,
+  ...(entry.text === undefined ? {} : { text: redactSecrets(entry.text) }),
+  ...(entry.url === undefined ? {} : { url: redactSecrets(entry.url) }),
+})
+
+const redactNetworkEntry = (entry: NetworkEntry): NetworkEntry => ({
+  ...entry,
+  ...(entry.url === undefined ? {} : { url: redactSecrets(entry.url) }),
+  ...(entry.errorText === undefined ? {} : { errorText: redactSecrets(entry.errorText) }),
+})
+
+const formatConsolePayload = (payload: ConsolePayload): string => {
+  const entries = payload.entries ?? []
+  if (entries.length === 0) {
+    return `No matching console entries on tab [${payload.tabId ?? "?"}] (${payload.buffered ?? 0} buffered).`
+  }
+  const header = payload.truncated
+    ? `${entries.length} of ${payload.total ?? entries.length} console entry(s) on tab [${payload.tabId ?? "?"}] (latest shown):`
+    : `${entries.length} console entry(s) on tab [${payload.tabId ?? "?"}]:`
+  const lines = entries.map((entry) => {
+    const level = String(entry.level ?? "log").toUpperCase()
+    const loc = entry.url ? ` (${entry.url}${entry.line ? `:${entry.line}` : ""})` : ""
+    return `[${level}] ${entry.text ?? ""}${loc}`
+  })
+  return [header, ...lines].join("\n")
+}
+
+const formatNetworkPayload = (payload: NetworkPayload): string => {
+  const entries = payload.entries ?? []
+  if (entries.length === 0) {
+    return `No matching network requests on tab [${payload.tabId ?? "?"}] (${payload.buffered ?? 0} buffered).`
+  }
+  const header = payload.truncated
+    ? `${entries.length} of ${payload.total ?? entries.length} network request(s) on tab [${payload.tabId ?? "?"}] (latest shown):`
+    : `${entries.length} network request(s) on tab [${payload.tabId ?? "?"}]:`
+  const lines = entries.map((entry) => {
+    const status =
+      typeof entry.status === "number"
+        ? String(entry.status)
+        : entry.failed
+          ? `ERR(${entry.errorText ?? "failed"})`
+          : "PENDING"
+    const ms = typeof entry.durationMs === "number" ? ` ${entry.durationMs}ms` : ""
+    const kind = entry.type ? ` [${entry.type}]` : ""
+    const mark = entry.failed ? "!" : " "
+    return `${mark} ${status} ${entry.method ?? "GET"} ${entry.url ?? ""}${kind}${ms}`
+  })
+  return [header, ...lines].join("\n")
+}
+
+export const consoleLogs = async (
+  state: ToolState,
+  input: {
+    readonly tabId?: number | undefined
+    readonly tabIds?: readonly number[] | undefined
+    readonly level?: ConsoleLevelInput | undefined
+    readonly filter?: string | undefined
+    readonly limit?: number | undefined
+    readonly clear?: boolean | undefined
+    readonly reveal?: boolean | undefined
+  } = {},
+): Promise<ToolResult> => {
+  try {
+    const params = {
+      ...sessionField(state),
+      ...(input.tabId === undefined ? {} : { tabId: input.tabId }),
+      ...(input.tabIds && input.tabIds.length > 0 ? { tabIds: input.tabIds } : {}),
+      ...(input.level === undefined ? {} : { level: input.level }),
+      ...(input.filter === undefined ? {} : { filter: input.filter }),
+      ...(input.limit === undefined ? {} : { limit: input.limit }),
+      ...(input.clear === true ? { clear: true } : {}),
+    }
+    const reveal = input.reveal === true
+    if (input.tabIds && input.tabIds.length > 0) {
+      const raw = await state.channel.request<{ results?: MultiTabEntry<ConsolePayload>[] }>(
+        "page.console",
+        params,
+      )
+      const results = (raw.results ?? []).map((entry) =>
+        entry.ok && !reveal && entry.entries
+          ? { ...entry, entries: entry.entries.map(redactConsoleEntry) }
+          : entry,
+      )
+      const blocks = results.map((entry) =>
+        entry.ok
+          ? `=== Tab [${entry.tabId}] ===\n${formatConsolePayload(entry)}`
+          : `=== Tab [${entry.tabId}] ===\nerror: ${entry.error ?? "console read failed"}`,
+      )
+      return { content: [{ type: "text", text: blocks.join("\n\n") }], metadata: { results } }
+    }
+    const raw = await state.channel.request<ConsolePayload>("page.console", params)
+    const result: ConsolePayload =
+      reveal || !raw.entries ? raw : { ...raw, entries: raw.entries.map(redactConsoleEntry) }
+    return {
+      content: [{ type: "text", text: formatConsolePayload(result) }],
+      metadata: { ...result },
+    }
+  } catch (error) {
+    const message = describe(error)
+    return {
+      content: [{ type: "text", text: `Cannot read console logs: ${message}` }],
+      metadata: { error: message },
+    }
+  }
+}
+
+export const networkLogs = async (
+  state: ToolState,
+  input: {
+    readonly tabId?: number | undefined
+    readonly tabIds?: readonly number[] | undefined
+    readonly failedOnly?: boolean | undefined
+    readonly statusMin?: number | undefined
+    readonly type?: string | undefined
+    readonly urlFilter?: string | undefined
+    readonly limit?: number | undefined
+    readonly clear?: boolean | undefined
+    readonly reveal?: boolean | undefined
+  } = {},
+): Promise<ToolResult> => {
+  try {
+    const params = {
+      ...sessionField(state),
+      ...(input.tabId === undefined ? {} : { tabId: input.tabId }),
+      ...(input.tabIds && input.tabIds.length > 0 ? { tabIds: input.tabIds } : {}),
+      ...(input.failedOnly === true ? { failedOnly: true } : {}),
+      ...(input.statusMin === undefined ? {} : { statusMin: input.statusMin }),
+      ...(input.type === undefined ? {} : { type: input.type }),
+      ...(input.urlFilter === undefined ? {} : { urlFilter: input.urlFilter }),
+      ...(input.limit === undefined ? {} : { limit: input.limit }),
+      ...(input.clear === true ? { clear: true } : {}),
+    }
+    const reveal = input.reveal === true
+    if (input.tabIds && input.tabIds.length > 0) {
+      const raw = await state.channel.request<{ results?: MultiTabEntry<NetworkPayload>[] }>(
+        "page.network",
+        params,
+      )
+      const results = (raw.results ?? []).map((entry) =>
+        entry.ok && !reveal && entry.entries
+          ? { ...entry, entries: entry.entries.map(redactNetworkEntry) }
+          : entry,
+      )
+      const blocks = results.map((entry) =>
+        entry.ok
+          ? `=== Tab [${entry.tabId}] ===\n${formatNetworkPayload(entry)}`
+          : `=== Tab [${entry.tabId}] ===\nerror: ${entry.error ?? "network read failed"}`,
+      )
+      return { content: [{ type: "text", text: blocks.join("\n\n") }], metadata: { results } }
+    }
+    const raw = await state.channel.request<NetworkPayload>("page.network", params)
+    const result: NetworkPayload =
+      reveal || !raw.entries ? raw : { ...raw, entries: raw.entries.map(redactNetworkEntry) }
+    return {
+      content: [{ type: "text", text: formatNetworkPayload(result) }],
+      metadata: { ...result },
+    }
+  } catch (error) {
+    const message = describe(error)
+    return {
+      content: [{ type: "text", text: `Cannot read network requests: ${message}` }],
+      metadata: { error: message },
     }
   }
 }

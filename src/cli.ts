@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import path from "node:path"
 import {
+  consoleLevelFlag,
   cursorFlag,
   dialogFlag,
   dialogPolicyFlag,
@@ -186,6 +187,34 @@ const main = async () => {
       )
       return
     }
+    case "console":
+      process.exitCode = await withTool(json, (state) =>
+        browser.consoleLogs(state, {
+          tabId,
+          tabIds,
+          level: consoleLevelFlag(flags),
+          filter: stringFlag(flags, "filter"),
+          limit: numberFlag(flags, "limit"),
+          clear: flags.clear === true,
+          reveal,
+        }),
+      )
+      return
+    case "network":
+      process.exitCode = await withTool(json, (state) =>
+        browser.networkLogs(state, {
+          tabId,
+          tabIds,
+          failedOnly: flags.failed === true,
+          statusMin: numberFlag(flags, "status-min"),
+          type: stringFlag(flags, "type"),
+          urlFilter: stringFlag(flags, "url"),
+          limit: numberFlag(flags, "limit"),
+          clear: flags.clear === true,
+          reveal,
+        }),
+      )
+      return
     case "upload": {
       if (positionals.length === 0) {
         process.exitCode = failCommand("upload needs at least one file path")

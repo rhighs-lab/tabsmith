@@ -402,4 +402,58 @@ describe("tools waitFor and cursor defaults", () => {
     expect(dialogText).toContain("Accepted JavaScript dialog")
     expect(dialogText).toContain("auto-handle policy: dismiss")
   })
+
+  test("consoleLogs and networkLogs filter, format, and redact secrets by default", async () => {
+    const fakeSecret = ["GOCSPX", "ConsoleSecret1234567890"].join("-")
+    const { channel, calls } = makeChannel((method) => {
+      if (method === "page.console") {
+        return {
+          tabId: 7,
+          buffered: 2,
+          total: 1,
+          entries: [
+            {
+              level: "error",
+              text: `failed token=${fakeSecret}`,
+              url: "https://app.test/a.js",
+              line: 12,
+            },
+          ],
+        }
+      }
+      return {
+        tabId: 7,
+        buffered: 3,
+        total: 1,
+        entries: [
+          {
+            method: "POST",
+            url: `https://api.test/v1?key=${fakeSecret}`,
+            type: "Fetch",
+            status: 500,
+            durationMs: 42,
+            failed: true,
+          },
+        ],
+      }
+    })
+    const con = await browser.consoleLogs({ channel }, { tabId: 7, level: "error", clear: true })
+    expect(calls[0]?.method).toBe("page.console")
+    expect(calls[0]?.params).toMatchObject({ tabId: 7, level: "error", clear: true })
+    const conText = con.content[0]?.type === "text" ? con.content[0].text : ""
+    expect(conText).toContain("[ERROR]")
+    expect(conText).toContain("GOCSPX-…[redacted]")
+    expect(conText).not.toContain(fakeSecret)
+
+    const net = await browser.networkLogs(
+      { channel },
+      { tabId: 7, failedOnly: true, type: "Fetch" },
+    )
+    expect(calls[1]?.method).toBe("page.network")
+    expect(calls[1]?.params).toMatchObject({ tabId: 7, failedOnly: true, type: "Fetch" })
+    const netText = net.content[0]?.type === "text" ? net.content[0].text : ""
+    expect(netText).toContain("! 500 POST")
+    expect(netText).toContain("42ms")
+    expect(netText).not.toContain(fakeSecret)
+  })
 })

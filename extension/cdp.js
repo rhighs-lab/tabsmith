@@ -4,6 +4,15 @@ import {
   onDialogClosed,
   onDialogOpening,
 } from "./dialogs.js"
+import {
+  clearTelemetry,
+  recordConsoleApi,
+  recordException,
+  recordNetworkFailed,
+  recordNetworkFinished,
+  recordNetworkRequest,
+  recordNetworkResponse,
+} from "./telemetry.js"
 
 export const attached = new Set()
 
@@ -131,6 +140,7 @@ export async function ensureAttached(tabId) {
   }
   attached.add(tabId)
   await cdp(tabId, "Page.enable", {}).catch(() => false)
+  await cdp(tabId, "Runtime.enable", {}).catch(() => false)
   await cdp(tabId, "Network.enable", {}).catch(() => false)
   await cdp(tabId, "Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => false)
   if ((activeOpsByTab.get(tabId) ?? 0) === 0) scheduleIdleDetach(tabId)
@@ -162,7 +172,16 @@ export async function runInPage(tabId, name) {
 chrome.debugger.onEvent.addListener((source, method, params) => {
   const tabId = source.tabId
   if (typeof tabId !== "number") return
+  if (method === "Runtime.consoleAPICalled") {
+    recordConsoleApi(tabId, params)
+    return
+  }
+  if (method === "Runtime.exceptionThrown") {
+    recordException(tabId, params)
+    return
+  }
   if (method === "Network.requestWillBeSent") {
+    recordNetworkRequest(tabId, params)
     const type = params?.type
     if (type === "Fetch" || type === "XHR") {
       tabInflight(tabId).set(params.requestId, Date.now())
@@ -170,12 +189,19 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
     return
   }
   if (method === "Network.responseReceived") {
+    recordNetworkResponse(tabId, params)
     if (params?.response?.mimeType === "text/event-stream") {
       inflightByTab.get(tabId)?.delete(params.requestId)
     }
     return
   }
-  if (method === "Network.loadingFinished" || method === "Network.loadingFailed") {
+  if (method === "Network.loadingFinished") {
+    recordNetworkFinished(tabId, params)
+    inflightByTab.get(tabId)?.delete(params.requestId)
+    return
+  }
+  if (method === "Network.loadingFailed") {
+    recordNetworkFailed(tabId, params)
     inflightByTab.get(tabId)?.delete(params.requestId)
     return
   }
@@ -208,4 +234,5 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   inflightByTab.delete(tabId)
   activeOpsByTab.delete(tabId)
   clearDialogState(tabId, false)
+  clearTelemetry(tabId)
 })

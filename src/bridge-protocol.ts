@@ -22,6 +22,8 @@ export const FORWARDABLE: ReadonlySet<string> = new Set([
   "page.screenshot",
   "page.copy",
   "page.dialog",
+  "page.console",
+  "page.network",
   "extension.reload",
 ])
 
@@ -31,6 +33,8 @@ export const SAFE_RETRY_METHODS: ReadonlySet<string> = new Set([
   "page.snapshot",
   "page.text",
   "page.screenshot",
+  "page.console",
+  "page.network",
 ])
 
 export const EXTENSION_CAPABILITIES = [
