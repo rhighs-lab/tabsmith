@@ -884,6 +884,34 @@ try {
   }
   log("parallel sessions, multi-tab reads, clipboard lock, and idle debugger detach ok")
 
+  const singleGroupCheck = new Set(multiOpen.tabs.map((item) => item.groupId))
+  if (singleGroupCheck.size !== 1 || typeof multiOpen.tabs[0]?.groupId !== "number") {
+    throw new Error(`parallel tabs.open created duplicate groups: ${JSON.stringify(multiOpen.tabs)}`)
+  }
+  const keepTab = await bridge.request("tabs.open", {
+    url: `${fixtureUrl}/parallel?id=KEEP`,
+    sessionId: "session-close-test",
+    keepOpen: true,
+  })
+  const ephTab = await bridge.request("tabs.open", {
+    url: `${fixtureUrl}/parallel?id=EPH`,
+    sessionId: "session-close-test",
+  })
+  if (ephTab.active !== false) {
+    throw new Error(`expected browser_open to open background tab by default: ${JSON.stringify(ephTab)}`)
+  }
+  const sessionClosed = await bridge.request("session.close", { sessionId: "session-close-test" })
+  if (!sessionClosed.closed?.includes(ephTab.id) || sessionClosed.closed?.includes(keepTab.id)) {
+    throw new Error(`session.close did not respect keepOpen: ${JSON.stringify(sessionClosed)}`)
+  }
+  const explicitClosed = await bridge.request("tabs.close", {
+    tabIds: [keepTab.id, ...multiOpen.tabs.map((item) => item.id)],
+  })
+  if ((explicitClosed.closed ?? []).length !== 3) {
+    throw new Error(`tabs.close did not close expected tabs: ${JSON.stringify(explicitClosed)}`)
+  }
+  log("background open, single group lock, keepOpen, session.close, and tabs.close ok")
+
   if (!pairedToken) throw new Error("paired token was not captured")
   await bridge.stop()
   bridge = createBridge({

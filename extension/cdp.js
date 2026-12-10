@@ -40,6 +40,12 @@ export async function detachTab(tabId) {
   }
 }
 
+export async function detachAllTabs() {
+  const ids = [...attached]
+  await Promise.all(ids.map((id) => detachTab(id)))
+  return ids.length
+}
+
 function scheduleIdleDetach(tabId) {
   clearIdleTimer(tabId)
   if (!attached.has(tabId)) return

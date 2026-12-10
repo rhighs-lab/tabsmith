@@ -11,6 +11,9 @@ const BOOLEAN_FLAGS = new Set([
   "no-cursor",
   "reveal",
   "annotate",
+  "active",
+  "keep-open",
+  "all",
 ])
 
 export type ParsedArgs = {
@@ -108,7 +111,10 @@ Usage:
   tabsmith pair            Print a pairing code and wait for Chrome
   tabsmith status          Show bridge and extension state
   tabsmith tabs            List open tabs
-  tabsmith open <url...>   Open one or more URLs in new tabs
+  tabsmith open <url...> [--active] [--keep-open]
+                           Open one or more URLs in background agent tabs
+  tabsmith close [--tab n | --tabs n,m | --all]
+                           Close one, several, or all agent tabs
   tabsmith group [--tab n] Move a tab into the Tabsmith group
   tabsmith snapshot [--tab n | --tabs n,m] [--scope css] [--filter text] [--limit n] [--reveal]
                            List interactive elements with refs, state, and positions
@@ -155,6 +161,7 @@ Environment:
   TABSMITH_MCP_PATH        MCP HTTP path (default /mcp)
   TABSMITH_CURSOR          Set to 0 or false to disable cursor animation by default
   TABSMITH_UPLOAD_DIRS     Colon-separated allow-listed directories for upload
+  TABSMITH_KEEP_TABS       Set to 1 or true to keep session tabs open on disconnect
   TABSMITH_DATA_DIR        State directory (default ~/.local/share/tabsmith)
   TABSMITH_STATE_FILE      Owner record path override
   TABSMITH_STORAGE_FILE    Token store path override

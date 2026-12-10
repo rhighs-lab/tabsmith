@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js"
 import { bestEffort } from "./best-effort.ts"
-import { mcpHost, mcpPath, mcpPort } from "./config.ts"
+import { keepTabsOnClose, mcpHost, mcpPath, mcpPort } from "./config.ts"
 import type { ToolState } from "./tools.ts"
 
 type HttpSession = {
@@ -27,6 +27,16 @@ export async function startHttpServer(
   const sessions = new Map<string, HttpSession>()
   const path = options.path ?? mcpPath()
 
+  const cleanedSessions = new Set<string>()
+
+  const cleanupSessionTabs = async (sessionId: string) => {
+    if (keepTabsOnClose() || cleanedSessions.has(sessionId)) return
+    cleanedSessions.add(sessionId)
+    await bestEffort(`closing tabs for session ${sessionId}`, () =>
+      state.channel.request("session.close", { sessionId }, 4_000),
+    )
+  }
+
   const openSession = async (): Promise<WebStandardStreamableHTTPServerTransport> => {
     const generatedId = crypto.randomUUID()
     const server = createMcpServer(state, generatedId)
@@ -38,11 +48,15 @@ export async function startHttpServer(
         },
         onsessionclosed: (sessionId) => {
           sessions.delete(sessionId)
+          void cleanupSessionTabs(sessionId)
         },
       })
     transport.onclose = () => {
       const sessionId = transport.sessionId
-      if (sessionId !== undefined) sessions.delete(sessionId)
+      if (sessionId !== undefined) {
+        sessions.delete(sessionId)
+        void cleanupSessionTabs(sessionId)
+      }
     }
     await server.connect(transport)
     return transport
@@ -66,6 +80,7 @@ export async function startHttpServer(
       const response = await session.transport.handleRequest(request)
       if (request.method === "DELETE") {
         sessions.delete(sessionId)
+        await cleanupSessionTabs(sessionId)
         await bestEffort("closing the MCP session", () => session.server.close())
       }
       return response
@@ -81,8 +96,10 @@ export async function startHttpServer(
   })
 
   const stop = async () => {
-    for (const session of sessions.values())
+    for (const [sessionId, session] of sessions) {
+      await cleanupSessionTabs(sessionId)
       await bestEffort("closing an MCP session", () => session.server.close())
+    }
     sessions.clear()
     await http.stop()
     await bestEffort("stopping the channel", () => state.channel.stop())

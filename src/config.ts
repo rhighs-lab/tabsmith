@@ -45,6 +45,11 @@ export function defaultCursor(): boolean {
   return true
 }
 
+export function keepTabsOnClose(): boolean {
+  const raw = process.env.TABSMITH_KEEP_TABS?.trim().toLowerCase()
+  return raw === "1" || raw === "true" || raw === "yes"
+}
+
 export function dataDir(): string {
   const override = process.env.TABSMITH_DATA_DIR
   if (override) return override

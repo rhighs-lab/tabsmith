@@ -19,6 +19,7 @@ const tools = [
   "browser_pair",
   "browser_tabs",
   "browser_open",
+  "browser_close",
   "browser_group",
   "browser_snapshot",
   "browser_pointer",

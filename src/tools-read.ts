@@ -34,14 +34,23 @@ type MultiTabEntry<T> =
 export const open = async (
   state: ToolState,
   url: string | undefined,
-  options: { readonly urls?: readonly string[] | undefined } = {},
+  options: {
+    readonly urls?: readonly string[] | undefined
+    readonly active?: boolean | undefined
+    readonly keepOpen?: boolean | undefined
+  } = {},
 ): Promise<ToolResult> => {
   try {
+    const shared = {
+      ...sessionField(state),
+      ...(options.active === undefined ? {} : { active: options.active }),
+      ...(options.keepOpen === undefined ? {} : { keepOpen: options.keepOpen }),
+    }
     const urls = options.urls?.filter((item) => item.trim().length > 0)
     if (urls && urls.length > 0) {
       const response = await state.channel.request<{ tabs?: OpenedTab[] }>("tabs.open", {
         urls,
-        ...sessionField(state),
+        ...shared,
       })
       const tabs = response.tabs ?? []
       const lines = tabs.map((tab) => {
@@ -52,12 +61,36 @@ export const open = async (
     }
     const tab = await state.channel.request<OpenedTab>("tabs.open", {
       url,
-      ...sessionField(state),
+      ...shared,
     })
     const group = tab.groupId != null ? ` in group ${tab.groupId}` : ""
     return ok(`Opened tab [${tab.id ?? "?"}] ${tab.url ?? url ?? "about:blank"}${group}`, { tab })
   } catch (error) {
     return fail(`Cannot open a tab: ${describe(error)}`, error)
+  }
+}
+
+export const close = async (
+  state: ToolState,
+  input: {
+    readonly tabId?: number | undefined
+    readonly tabIds?: readonly number[] | undefined
+    readonly all?: boolean | undefined
+  } = {},
+): Promise<ToolResult> => {
+  try {
+    const response = await state.channel.request<{ closed?: number[] }>("tabs.close", {
+      ...sessionField(state),
+      ...(input.tabId === undefined ? {} : { tabId: input.tabId }),
+      ...(input.tabIds && input.tabIds.length > 0 ? { tabIds: input.tabIds } : {}),
+      ...(input.all === true ? { all: true } : {}),
+    })
+    const closed = response.closed ?? []
+    if (closed.length === 0) return ok("No tabs closed.", { closed: [] })
+    const ids = closed.map((id) => `[${id}]`).join(", ")
+    return ok(`Closed ${closed.length} tab(s): ${ids}`, { closed })
+  } catch (error) {
+    return fail(`Cannot close tab(s): ${describe(error)}`, error)
   }
 }
 

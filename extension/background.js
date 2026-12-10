@@ -4,6 +4,7 @@ import {
   attached,
   clearInflight,
   delay,
+  detachAllTabs,
   ensureAttached,
   getIdleDetachMs,
   setIdleDetachMs,
@@ -16,7 +17,16 @@ import {
   waitForLoad,
   waitForNextComplete,
 } from "./settle.js"
-import { ensureGroup, openTabs, resolveTab, withTabLock } from "./tabs.js"
+import {
+  closeAllAgentTabs,
+  closeSessionTabs,
+  closeTabs,
+  ensureGroup,
+  getOwnershipSets,
+  openTabs,
+  resolveTab,
+  withTabLock,
+} from "./tabs.js"
 
 const DEFAULT_PORT = 47389
 const RECONNECT_ALARM = "tabsmith-browser-reconnect"
@@ -26,6 +36,7 @@ let pendingPairCode = null
 let reconnectDelay = 150
 let reconnectTimer = null
 let connecting = false
+let paused = false
 let status = { phase: "idle", paired: false, connected: false, error: null, bridgePort: DEFAULT_PORT }
 
 async function settings() {
@@ -66,6 +77,7 @@ function clearReconnectTimer() {
 }
 
 async function connect() {
+  if (paused) return
   if (connecting) return
   if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) return
   connecting = true
@@ -153,6 +165,10 @@ async function openSocket() {
   ws.onclose = () => {
     if (socket !== ws) return
     socket = null
+    if (paused) {
+      publish({ connected: false, phase: "disconnected" })
+      return
+    }
     publish({ connected: false, phase: status.paired ? "reconnecting" : "unpaired" })
     scheduleReconnect(opened ? 50 : undefined)
   }
@@ -286,7 +302,10 @@ async function handleRequest(method, params) {
         idleDetachMs: getIdleDetachMs(),
       }
     case "tabs.list": {
-      const tabs = await chrome.tabs.query({})
+      const [tabs, ownership] = await Promise.all([
+        chrome.tabs.query({}),
+        getOwnershipSets(params?.sessionId),
+      ])
       return tabs.map((tab) => ({
         id: tab.id,
         windowId: tab.windowId,
@@ -295,10 +314,16 @@ async function handleRequest(method, params) {
         groupId: tab.groupId,
         title: tab.title,
         url: tab.url,
+        agent: typeof tab.id === "number" && ownership.agent.has(tab.id),
+        owned: typeof tab.id === "number" && ownership.owned.has(tab.id),
       }))
     }
     case "tabs.open":
       return openTabs(params)
+    case "tabs.close":
+      return closeTabs(params)
+    case "session.close":
+      return closeSessionTabs(params?.sessionId)
     case "tabs.group": {
       const tab = await resolveTab(params?.tabId, params?.sessionId)
       const groupId = await ensureGroup(tab.windowId, tab.id)
@@ -356,16 +381,20 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       sendResponse(status)
       return false
     case "pair":
+      paused = false
       pair(message.code)
         .then(() => sendResponse({ ok: true, status }))
         .catch((error) => sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) }))
       return true
     case "pair-request":
+      paused = false
       requestApproval()
         .then(() => sendResponse({ ok: true, status }))
         .catch((error) => sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) }))
       return true
     case "reconnect":
+      paused = false
+      clearReconnectTimer()
       try {
         socket?.close()
       } catch {
@@ -375,9 +404,36 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       void connect()
       sendResponse({ ok: true })
       return false
+    case "disconnect":
+      paused = true
+      clearReconnectTimer()
+      try {
+        socket?.close()
+      } catch {
+        socket = null
+      }
+      socket = null
+      detachAllTabs().then((detached) => {
+        publish({ connected: false, phase: "disconnected", error: null })
+        sendResponse({ ok: true, detached })
+      })
+      return true
+    case "close-agent-tabs":
+      closeAllAgentTabs().then((closed) => {
+        sendResponse({ ok: true, closed: closed.length })
+      })
+      return true
     case "forget":
-      chrome.storage.local.remove("token").then(() => {
-        publish({ paired: false })
+      paused = true
+      clearReconnectTimer()
+      try {
+        socket?.close()
+      } catch {
+        socket = null
+      }
+      socket = null
+      Promise.all([detachAllTabs(), chrome.storage.local.remove("token")]).then(() => {
+        publish({ paired: false, connected: false, phase: "unpaired" })
         sendResponse({ ok: true })
       })
       return true

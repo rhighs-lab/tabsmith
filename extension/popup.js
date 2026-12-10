@@ -47,6 +47,19 @@ el("reconnect").addEventListener("click", async () => {
   setTimeout(refresh, 400)
 })
 
+el("disconnect").addEventListener("click", async () => {
+  await chrome.runtime.sendMessage({ type: "disconnect" })
+  setTimeout(refresh, 300)
+})
+
+el("close-tabs").addEventListener("click", async () => {
+  const response = await chrome.runtime.sendMessage({ type: "close-agent-tabs" })
+  if (response && typeof response.closed === "number") {
+    el("status").textContent = `Closed ${response.closed} agent tab(s).`
+  }
+  setTimeout(refresh, 800)
+})
+
 el("forget").addEventListener("click", async () => {
   await chrome.runtime.sendMessage({ type: "forget" })
   setTimeout(refresh, 400)

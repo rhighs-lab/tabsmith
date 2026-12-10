@@ -4,7 +4,14 @@ import { Effect } from "effect"
 import { z } from "zod"
 import { bestEffort } from "./best-effort.ts"
 import { asPromiseChannel, createBrowserChannel } from "./channel.ts"
-import { bridgePort, EXTENSION_ORIGIN, stateFile, storageFile, VERSION } from "./config.ts"
+import {
+  bridgePort,
+  EXTENSION_ORIGIN,
+  keepTabsOnClose,
+  stateFile,
+  storageFile,
+  VERSION,
+} from "./config.ts"
 import { type HttpServer, startHttpServer } from "./http.ts"
 import { createFileStorage } from "./storage.ts"
 import type { ToolResult } from "./tools.ts"
@@ -18,12 +25,33 @@ const asResult = (result: ToolResult) => ({ content: result.content })
 
 const log = (message: string) => console.error(`[tabsmith] ${message}`)
 
-const observeSchema = z
+const tabIdField = z
+  .number()
+  .int()
+  .optional()
+  .describe("Tab id. Required when this session has more than one agent tab.")
+
+const tabIdsField = z
+  .array(z.number().int())
+  .min(1)
+  .optional()
+  .describe("Act on or read several tabs concurrently.")
+
+const refField = z.string().optional().describe('Element ref from browser_snapshot, like "e3".')
+
+const selectorField = z.string().optional().describe("CSS selector to target.")
+
+const revealField = z
+  .boolean()
+  .optional()
+  .describe("Set true to opt out of secret redaction in output.")
+
+const observeField = z
   .enum(["none", "snapshot", "text", "screenshot"])
   .optional()
   .describe("Settle the page after the action and return a snapshot, text, or screenshot.")
 
-const waitForSchema = z
+const waitForField = z
   .union([
     z.string(),
     z.object({
@@ -39,7 +67,7 @@ const waitForSchema = z
   .optional()
   .describe("Wait for a selector, visible text, or URL pattern before returning.")
 
-const batchTargetSchema = z
+const batchTargetField = z
   .union([
     z.string(),
     z.object({
@@ -52,7 +80,7 @@ const batchTargetSchema = z
 
 const batchStepSchema = z.object({
   kind: z.enum(["click", "type", "key", "waitFor", "navigate", "snapshot"]),
-  target: batchTargetSchema.optional(),
+  target: batchTargetField.optional(),
   ref: z.string().optional(),
   selector: z.string().optional(),
   text: z.string().optional(),
@@ -106,7 +134,7 @@ export const createMcpServer = (sharedState: browser.ToolState, sessionId?: stri
     {
       title: "Browser status",
       description:
-        "Check the local bridge and the Chrome extension. Use this first if browser tools fail, and after pairing.",
+        "Check the local bridge and Chrome extension status, loaded vs on-disk version, and recent activity.",
       inputSchema: {},
       annotations: { readOnlyHint: true },
     },
@@ -118,7 +146,7 @@ export const createMcpServer = (sharedState: browser.ToolState, sessionId?: stri
     {
       title: "Pair Chrome extension",
       description:
-        "Generate a one-time pairing code. The user must open the Tabsmith Browser Bridge Chrome extension, paste the code, and click Pair.",
+        "Generate a one-time pairing code. The user opens Tabsmith Browser Bridge in Chrome, pastes the code, and clicks Pair.",
       inputSchema: {},
     },
     async () => asResult(await browser.pair(state)),
@@ -129,7 +157,7 @@ export const createMcpServer = (sharedState: browser.ToolState, sessionId?: stri
     {
       title: "List tabs",
       description:
-        "List open Chrome tabs with their ids, titles, urls, groups, and which tab is active.",
+        "List open Chrome tabs with ids, titles, urls, groups, and [yours]/[agent] ownership markers.",
       inputSchema: {},
       annotations: { readOnlyHint: true },
     },
@@ -141,20 +169,41 @@ export const createMcpServer = (sharedState: browser.ToolState, sessionId?: stri
     {
       title: "Open tab(s)",
       description:
-        "Open one URL or several URLs in new Chrome tabs. Tabs join the Tabsmith tab group and are tracked per MCP session.",
+        "Open one or more URLs in background Chrome tabs in the Tabsmith group without stealing user focus. Close tabs with browser_close when finished; ephemeral tabs also auto-close when this session ends unless keepOpen is true.",
       inputSchema: {
-        url: z
-          .string()
-          .optional()
-          .describe("Single URL to open. Bare domains are prefixed with https://."),
+        url: z.string().optional().describe("Single URL to open. Bare domains use https://."),
         urls: z
           .array(z.string().min(1))
           .min(1)
           .optional()
-          .describe("Multiple URLs to open concurrently; returns all opened tab ids."),
+          .describe("Multiple URLs to open concurrently."),
+        active: z
+          .boolean()
+          .optional()
+          .describe("Bring the opened tab to the foreground (default false)."),
+        keepOpen: z
+          .boolean()
+          .optional()
+          .describe("Keep the tab open for the user after the session ends (default false)."),
       },
     },
-    async ({ url, urls }) => asResult(await browser.open(state, url, { urls })),
+    async ({ url, urls, active, keepOpen }) =>
+      asResult(await browser.open(state, url, { urls, active, keepOpen })),
+  )
+
+  server.registerTool(
+    "browser_close",
+    {
+      title: "Close tab(s)",
+      description:
+        "Close one or more tabs when finished working with them so Chrome stays clean. Pass tabId, tabIds, or all: true (closes all tabs opened by this session).",
+      inputSchema: {
+        tabId: tabIdField,
+        tabIds: tabIdsField,
+        all: z.boolean().optional().describe("Close every agent tab owned by this session."),
+      },
+    },
+    async (input) => asResult(await browser.close(state, input)),
   )
 
   server.registerTool(
@@ -162,13 +211,7 @@ export const createMcpServer = (sharedState: browser.ToolState, sessionId?: stri
     {
       title: "Group tab",
       description: "Move an existing Chrome tab into the Tabsmith tab group.",
-      inputSchema: {
-        tabId: z
-          .number()
-          .int()
-          .optional()
-          .describe("Tab id. Defaults to the last agent tab, then the active tab."),
-      },
+      inputSchema: { tabId: tabIdField },
     },
     async ({ tabId }) => asResult(await browser.group(state, tabId)),
   )
@@ -178,35 +221,18 @@ export const createMcpServer = (sharedState: browser.ToolState, sessionId?: stri
     {
       title: "Snapshot page",
       description:
-        "List interactive elements (including ARIA controls, open shadow roots, and same-origin iframes) with stable refs (e1, e2, ...), state, and bounding boxes.",
+        "List interactive elements (ARIA roles, open shadow roots, same-origin iframes) with stable refs (e1, e2, ...), state, and bounding boxes.",
       inputSchema: {
-        tabId: z
-          .number()
-          .int()
-          .optional()
-          .describe("Tab id. Required when this session has more than one agent tab."),
-        tabIds: z
-          .array(z.number().int())
-          .min(1)
-          .optional()
-          .describe("Read snapshots from several tabs concurrently."),
+        tabId: tabIdField,
+        tabIds: tabIdsField,
         scope: z.string().optional().describe("CSS selector limiting the snapshot subtree."),
         filter: z
           .string()
           .optional()
           .describe("Case-insensitive text filter across labels, roles, tags, and values."),
-        limit: z
-          .number()
-          .int()
-          .min(1)
-          .max(500)
-          .optional()
-          .describe("Maximum elements to return (default 200)."),
-        waitFor: waitForSchema,
-        reveal: z
-          .boolean()
-          .optional()
-          .describe("Set true to opt out of secret redaction in snapshot labels."),
+        limit: z.number().int().min(1).max(500).optional().describe("Max elements (default 200)."),
+        waitFor: waitForField,
+        reveal: revealField,
       },
       annotations: { readOnlyHint: true },
     },
@@ -221,15 +247,11 @@ export const createMcpServer = (sharedState: browser.ToolState, sessionId?: stri
     {
       title: "Move, click, type",
       description:
-        "Move the visible cursor to a snapshot ref, CSS selector, or viewport coordinate. Optionally click and type text. Uses real CDP input events.",
+        "Move, click, or type at a snapshot ref, CSS selector, or coordinate using real CDP input events.",
       inputSchema: {
-        tabId: z
-          .number()
-          .int()
-          .optional()
-          .describe("Tab id. Defaults to the last agent tab, then the active tab."),
-        ref: z.string().optional().describe('Element ref from browser_snapshot, like "e3".'),
-        selector: z.string().optional().describe("CSS selector to target."),
+        tabId: tabIdField,
+        ref: refField,
+        selector: selectorField,
         x: z.number().optional().describe("Viewport x coordinate."),
         y: z.number().optional().describe("Viewport y coordinate."),
         click: z.boolean().optional().describe("Dispatch a real click after moving."),
@@ -239,13 +261,11 @@ export const createMcpServer = (sharedState: browser.ToolState, sessionId?: stri
           .min(1)
           .max(3)
           .optional()
-          .describe("Click count: 1 (single), 2 (double), or 3 (triple click)."),
+          .describe("Click count: 1 (single), 2 (double), or 3 (triple)."),
         clipboard: z
           .boolean()
           .optional()
-          .describe(
-            "Acquire the global clipboard lock and activate the tab briefly for real clipboard buttons.",
-          ),
+          .describe("Acquire the clipboard lock and briefly activate the tab for copy buttons."),
         text: z.string().optional().describe("Type this text after moving or clicking."),
         replace: z
           .boolean()
@@ -255,12 +275,9 @@ export const createMcpServer = (sharedState: browser.ToolState, sessionId?: stri
           .boolean()
           .optional()
           .describe("Show animated cursor overlay (false skips animation delay)."),
-        waitFor: waitForSchema,
-        observe: observeSchema,
-        reveal: z
-          .boolean()
-          .optional()
-          .describe("Set true to opt out of secret redaction in returned observations."),
+        waitFor: waitForField,
+        observe: observeField,
+        reveal: revealField,
       },
     },
     async (input) => asResult(await browser.pointer(state, input)),
@@ -271,26 +288,16 @@ export const createMcpServer = (sharedState: browser.ToolState, sessionId?: stri
     {
       title: "Press key or chord",
       description:
-        "Dispatch a named keyboard key or modifier chord (Enter, Tab, Escape, Backspace, ArrowDown, Meta+A, Control+A, Shift+Tab) using real CDP keyboard events.",
+        "Dispatch a named keyboard key or modifier chord (Enter, Tab, Escape, Backspace, ArrowDown, Meta+A, Shift+Tab) via CDP.",
       inputSchema: {
-        tabId: z
-          .number()
-          .int()
-          .optional()
-          .describe("Tab id. Defaults to the last agent tab, then the active tab."),
+        tabId: tabIdField,
         key: z.string().describe('Key or chord to press, e.g. "Enter", "ArrowDown", "Meta+A".'),
         repeat: z.number().int().min(1).max(20).optional().describe("Repeat count (default 1)."),
-        ref: z.string().optional().describe("Optional ref to focus before pressing the key."),
-        selector: z
-          .string()
-          .optional()
-          .describe("Optional CSS selector to focus before pressing the key."),
-        waitFor: waitForSchema,
-        observe: observeSchema,
-        reveal: z
-          .boolean()
-          .optional()
-          .describe("Set true to opt out of secret redaction in returned observations."),
+        ref: refField,
+        selector: selectorField,
+        waitFor: waitForField,
+        observe: observeField,
+        reveal: revealField,
       },
     },
     async (input) => asResult(await browser.key(state, input)),
@@ -301,28 +308,15 @@ export const createMcpServer = (sharedState: browser.ToolState, sessionId?: stri
     {
       title: "Upload local files",
       description:
-        "Attach one or more local files to a file input using CDP DOM.setFileInputFiles. Paths must live inside an allow-listed directory (TABSMITH_UPLOAD_DIRS, ~/Downloads, data/uploads, or cwd).",
+        "Attach allow-listed local file(s) to a file input using CDP DOM.setFileInputFiles.",
       inputSchema: {
-        tabId: z
-          .number()
-          .int()
-          .optional()
-          .describe("Tab id. Defaults to the last agent tab, then the active tab."),
-        ref: z.string().optional().describe("Element ref of the file input or its label."),
-        selector: z
-          .string()
-          .optional()
-          .describe('CSS selector for the file input (defaults to input[type="file"]).'),
-        files: z
-          .array(z.string().min(1))
-          .min(1)
-          .describe("Local file paths inside an allow-listed upload directory."),
-        waitFor: waitForSchema,
-        observe: observeSchema,
-        reveal: z
-          .boolean()
-          .optional()
-          .describe("Set true to opt out of secret redaction in returned observations."),
+        tabId: tabIdField,
+        ref: refField,
+        selector: selectorField,
+        files: z.array(z.string().min(1)).min(1).describe("Allow-listed local file paths."),
+        waitFor: waitForField,
+        observe: observeField,
+        reveal: revealField,
       },
     },
     async (input) => asResult(await browser.upload(state, input)),
@@ -332,23 +326,12 @@ export const createMcpServer = (sharedState: browser.ToolState, sessionId?: stri
     "browser_text",
     {
       title: "Read page text",
-      description: "Read the visible text of one or more tabs, capped at 6000 characters per tab.",
+      description: "Read visible text of one or more tabs, with secrets redacted by default.",
       inputSchema: {
-        tabId: z
-          .number()
-          .int()
-          .optional()
-          .describe("Tab id. Required when this session has more than one agent tab."),
-        tabIds: z
-          .array(z.number().int())
-          .min(1)
-          .optional()
-          .describe("Read visible text from several tabs concurrently."),
-        waitFor: waitForSchema,
-        reveal: z
-          .boolean()
-          .optional()
-          .describe("Set true to opt out of secret redaction in page text."),
+        tabId: tabIdField,
+        tabIds: tabIdsField,
+        waitFor: waitForField,
+        reveal: revealField,
       },
       annotations: { readOnlyHint: true },
     },
@@ -361,15 +344,11 @@ export const createMcpServer = (sharedState: browser.ToolState, sessionId?: stri
     {
       title: "Copy value to local file",
       description:
-        "Read the raw value or text of one ref or selector and write it directly to a local file with mode 0600, returning only its length so secrets stay out of tool output.",
+        "Read the raw value or text of a ref or selector directly into a mode 0600 file, returning only its length so secrets stay out of tool output.",
       inputSchema: {
-        tabId: z
-          .number()
-          .int()
-          .optional()
-          .describe("Tab id. Defaults to the last agent tab, then the active tab."),
-        ref: z.string().optional().describe('Element ref from browser_snapshot, like "e3".'),
-        selector: z.string().optional().describe("CSS selector to target."),
+        tabId: tabIdField,
+        ref: refField,
+        selector: selectorField,
         out: z.string().describe("Local file path to write the raw value to (mode 0600)."),
       },
     },
@@ -383,18 +362,11 @@ export const createMcpServer = (sharedState: browser.ToolState, sessionId?: stri
       title: "Navigate tab",
       description: "Load a URL in an existing tab and wait for the page to settle.",
       inputSchema: {
-        tabId: z
-          .number()
-          .int()
-          .optional()
-          .describe("Tab id. Defaults to the last agent tab, then the active tab."),
+        tabId: tabIdField,
         url: z.string().describe("URL to load. Bare domains are prefixed with https://."),
-        waitFor: waitForSchema,
-        observe: observeSchema,
-        reveal: z
-          .boolean()
-          .optional()
-          .describe("Set true to opt out of secret redaction in returned observations."),
+        waitFor: waitForField,
+        observe: observeField,
+        reveal: revealField,
       },
     },
     async ({ tabId, url, waitFor, observe, reveal }) =>
@@ -407,21 +379,13 @@ export const createMcpServer = (sharedState: browser.ToolState, sessionId?: stri
       title: "Screenshot tab",
       description: "Capture one or more tabs as PNG images.",
       inputSchema: {
-        tabId: z
-          .number()
-          .int()
-          .optional()
-          .describe("Tab id. Required when this session has more than one agent tab."),
-        tabIds: z
-          .array(z.number().int())
-          .min(1)
-          .optional()
-          .describe("Capture screenshots of several tabs concurrently."),
+        tabId: tabIdField,
+        tabIds: tabIdsField,
         annotate: z
           .boolean()
           .optional()
           .describe("Draw snapshot ref badges (e1, e2, ...) next to visible elements."),
-        waitFor: waitForSchema,
+        waitFor: waitForField,
       },
       annotations: { readOnlyHint: true },
     },
@@ -434,34 +398,20 @@ export const createMcpServer = (sharedState: browser.ToolState, sessionId?: stri
     {
       title: "Run action batch",
       description:
-        "Execute an ordered list of click, type, key, waitFor, navigate, or snapshot steps in the extension in one round trip. Stops on first error and returns per-step results plus one final observation.",
+        "Execute ordered click, type, key, waitFor, navigate, or snapshot steps in one round trip. Stops on first error with failure index and page state.",
       inputSchema: {
-        tabId: z
-          .number()
-          .int()
-          .optional()
-          .describe("Tab id. Defaults to the last agent tab, then the active tab."),
-        steps: z
-          .array(batchStepSchema)
-          .min(1)
-          .max(50)
-          .describe("Ordered steps to execute (max 50)."),
-        observe: observeSchema,
-        cursor: z
-          .boolean()
-          .optional()
-          .describe("Show animated cursor during batch steps (default false)."),
+        tabId: tabIdField,
+        steps: z.array(batchStepSchema).min(1).max(50).describe("Ordered steps (max 50)."),
+        observe: observeField,
+        cursor: z.boolean().optional().describe("Show cursor animation (default false)."),
         timeoutMs: z
           .number()
           .int()
           .positive()
           .max(60_000)
           .optional()
-          .describe("Total time budget in milliseconds (default 30000, max 60000)."),
-        reveal: z
-          .boolean()
-          .optional()
-          .describe("Set true to opt out of secret redaction in results."),
+          .describe("Total time budget in ms (default 30000, max 60000)."),
+        reveal: revealField,
       },
     },
     async (input) => asResult(await browser.batch(state, input)),
@@ -472,52 +422,37 @@ export const createMcpServer = (sharedState: browser.ToolState, sessionId?: stri
     {
       title: "Fill form fields",
       description:
-        "Fill multiple form fields (optionally replacing existing values and submitting) in one round trip using the batch executor.",
+        "Fill multiple form fields (optionally replacing existing values and submitting) in one round trip.",
       inputSchema: {
-        tabId: z
-          .number()
-          .int()
-          .optional()
-          .describe("Tab id. Defaults to the last agent tab, then the active tab."),
+        tabId: tabIdField,
         fields: z
           .array(
             z.object({
-              target: batchTargetSchema.optional(),
+              target: batchTargetField.optional(),
               ref: z.string().optional(),
               selector: z.string().optional(),
               targetText: z.string().optional(),
-              value: z.string().describe("Text value to type into the field."),
-              replace: z
-                .boolean()
-                .optional()
-                .describe("Replace existing field value (default true)."),
+              value: z.string().describe("Value to set or type."),
+              replace: z.boolean().optional().describe("Replace existing value (default true)."),
             }),
           )
           .min(1)
           .max(49)
           .describe("Ordered list of fields to fill."),
         submit: z
-          .union([z.boolean(), batchTargetSchema])
+          .union([z.boolean(), batchTargetField])
           .optional()
-          .describe(
-            "Set true to press Enter, or pass a button target (ref, selector, or label) to click.",
-          ),
-        observe: observeSchema,
-        cursor: z
-          .boolean()
-          .optional()
-          .describe("Show animated cursor during form fill (default false)."),
+          .describe("Set true to press Enter, or pass a button target to click."),
+        observe: observeField,
+        cursor: z.boolean().optional().describe("Show cursor animation (default false)."),
         timeoutMs: z
           .number()
           .int()
           .positive()
           .max(60_000)
           .optional()
-          .describe("Total time budget in milliseconds (default 30000, max 60000)."),
-        reveal: z
-          .boolean()
-          .optional()
-          .describe("Set true to opt out of secret redaction in results."),
+          .describe("Total time budget in ms (default 30000, max 60000)."),
+        reveal: revealField,
       },
     },
     async (input) => asResult(await browser.fill(state, input)),
@@ -528,20 +463,32 @@ export const createMcpServer = (sharedState: browser.ToolState, sessionId?: stri
 
 export async function startStdio(): Promise<void> {
   const state = await createState()
-  const server = createMcpServer(state, crypto.randomUUID())
+  const sessionId = crypto.randomUUID()
+  const server = createMcpServer(state, sessionId)
   const transport = new StdioServerTransport()
   await server.connect(transport)
   log(
     `MCP server ready on stdio (bridge port ${state.channel.mode === "unavailable" ? "unavailable" : bridgePort()})`,
   )
 
+  let closing = false
   const shutdown = async () => {
+    if (closing) return
+    closing = true
+    if (!keepTabsOnClose()) {
+      await bestEffort("closing stdio session tabs", () =>
+        state.channel.request("session.close", { sessionId }, 4_000),
+      )
+    }
     await bestEffort("stopping the channel", () => state.channel.stop())
     await bestEffort("closing the MCP server", () => server.close())
     process.exit(0)
   }
-  process.on("SIGINT", shutdown)
-  process.on("SIGTERM", shutdown)
+  transport.onclose = () => {
+    void shutdown()
+  }
+  process.on("SIGINT", () => void shutdown())
+  process.on("SIGTERM", () => void shutdown())
 }
 
 export const serveHttp = (

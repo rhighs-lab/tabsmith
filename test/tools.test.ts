@@ -344,4 +344,26 @@ describe("tools waitFor and cursor defaults", () => {
       expect(textPart.text).toContain("extension is stale")
     }
   })
+
+  test("close forwards tabId, tabIds, all, and sessionId, and tabs renders ownership tags", async () => {
+    const { channel, calls } = makeChannel((method) => {
+      if (method === "tabs.close") return { closed: [10, 11] }
+      return [
+        { id: 1, title: "Human", url: "https://human.example", active: true },
+        { id: 10, title: "Mine", url: "https://mine.example", agent: true, owned: true },
+        { id: 12, title: "Other", url: "https://other.example", agent: true, owned: false },
+      ]
+    })
+    const state = { channel, sessionId: "sess-close" }
+
+    const listed = await browser.tabs(state)
+    expect(calls[0]?.params).toEqual({ sessionId: "sess-close" })
+    const listText = listed.content[0]?.type === "text" ? listed.content[0].text : ""
+    expect(listText).toContain("[10] [yours]")
+    expect(listText).toContain("[12] [agent]")
+
+    const closed = await browser.close(state, { all: true })
+    expect(calls[1]?.params).toEqual({ sessionId: "sess-close", all: true })
+    expect(closed.metadata.closed).toEqual([10, 11])
+  })
 })

@@ -17,7 +17,7 @@ export {
   type FillFieldInput,
   fill,
 } from "./tools-batch.ts"
-export { open, screenshot, snapshot, text } from "./tools-read.ts"
+export { close, open, screenshot, snapshot, text } from "./tools-read.ts"
 
 export type WaitForInput =
   | string
@@ -55,6 +55,8 @@ type TabSummary = {
   readonly groupId?: number
   readonly title?: string
   readonly url?: string
+  readonly agent?: boolean
+  readonly owned?: boolean
 }
 
 const ok = (text: string, metadata: Record<string, unknown> = {}): ToolResult => ({
@@ -140,12 +142,13 @@ export const pair = async (state: ToolState): Promise<ToolResult> => {
 
 export const tabs = async (state: ToolState): Promise<ToolResult> => {
   try {
-    const list = await state.channel.request<TabSummary[]>("tabs.list")
+    const list = await state.channel.request<TabSummary[]>("tabs.list", sessionField(state))
     if (list.length === 0) return ok("No open tabs.", { tabs: [] })
     const lines = list.map((tab) => {
       const mark = tab.active ? "*" : " "
       const group = tab.groupId !== undefined && tab.groupId !== -1 ? ` {group:${tab.groupId}}` : ""
-      return `${mark} [${tab.id ?? "?"}]${group} ${tab.title ?? "(untitled)"} — ${tab.url ?? "(url hidden)"}`
+      const tag = tab.owned ? " [yours]" : tab.agent ? " [agent]" : ""
+      return `${mark} [${tab.id ?? "?"}]${group}${tag} ${tab.title ?? "(untitled)"} — ${tab.url ?? "(url hidden)"}`
     })
     return ok(`${list.length} tab(s) (* = active):\n${lines.join("\n")}`, { tabs: list })
   } catch (error) {
