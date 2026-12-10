@@ -114,7 +114,11 @@ export async function settlePage(tabId, options = {}) {
       return false
     }
     try {
-      const outcome = await raceWithPendingDialog(tabId, waitForDomQuiet(tabId, quietMs, remaining))
+      const quietRun = waitForDomQuiet(tabId, quietMs, remaining).catch(() => false)
+      const outcome = await raceWithPendingDialog(
+        tabId,
+        Promise.race([quietRun, delay(remaining + 80).then(() => false)]),
+      )
       if (outcome.interrupted) {
         return false
       }
