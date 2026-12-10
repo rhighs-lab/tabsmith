@@ -2,6 +2,15 @@
 
 All notable changes to Tabsmith. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.4.1] - 2026-12-10
+
+### Fixes
+
+- **ci:** Use macos-15 runner for darwin release artifacts
+
+### Chores
+
+- **release:** Prepare 0.4.1
 ## [0.4.0] - 2026-12-10
 
 ### Features
@@ -28,6 +37,7 @@ All notable changes to Tabsmith. Generated from conventional commits with `git c
 ### Documentation
 
 - Rewrite README in Superaligned OSS style with client logo strip
+- **release:** Update changelog for 0.4.0
 
 ### Build and CI
 
