@@ -8,15 +8,19 @@ const REF_PATTERN = /^e\d{1,4}$/
 const cleanLabel = (source) => `String(${source}).split(" ").filter(Boolean).join(" ").slice(0, 60)`
 
 export function extractTarget(params) {
+  const preferInput = Boolean(params?.preferInput)
   if (typeof params?.ref === "string") {
     if (!REF_PATTERN.test(params.ref)) throw new Error("invalid ref — take a fresh snapshot")
-    return { ref: params.ref }
+    return { ref: params.ref, preferInput }
   }
   if (typeof params?.selector === "string") {
-    return { selector: params.selector }
+    return { selector: params.selector, preferInput }
   }
   if (typeof params?.targetText === "string" && params.targetText.trim().length > 0) {
-    return { text: params.targetText }
+    return { text: params.targetText, preferInput }
+  }
+  if (typeof params?.smartTarget === "string" && params.smartTarget.trim().length > 0) {
+    return { smart: params.smartTarget, preferInput }
   }
   return null
 }

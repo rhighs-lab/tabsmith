@@ -1,4 +1,5 @@
 import { copyElementValue, keyAction, pointerAction, uploadAction } from "./actions.js"
+import { runBatch, runFill } from "./batch.js"
 import { attached, clearInflight, delay, ensureAttached } from "./cdp.js"
 import { captureScreenshot, captureSnapshot, captureText, observeTab } from "./observe.js"
 import {
@@ -204,6 +205,31 @@ async function ensureGroup(windowId, tabId) {
   return groupId
 }
 
+async function navigateTab(tab, params) {
+  const raw = String(params?.url ?? "").trim()
+  if (!raw) throw new Error("navigate needs a url")
+  const url = /^[a-z][a-z0-9+.-]*:/i.test(raw) ? raw : `https://${raw}`
+  await ensureAttached(tab.id).catch(() => false)
+  clearInflight(tab.id)
+  const sameDoc = isSameDocumentNavigation(tab.url ?? "", url)
+  const waitComplete =
+    sameDoc || (tab.url === url && url === "about:blank") ? null : waitForNextComplete(tab.id)
+  await chrome.tabs.update(tab.id, { url })
+  const loaded = waitComplete ? await waitComplete : true
+  await ensureAttached(tab.id)
+  const settled = await settlePage(tab.id, { maxWaitMs: 2500 })
+  if (params?.waitFor) await waitForCondition(tab.id, params.waitFor)
+  const observation = await observeTab(tab.id, params?.observe, { settle: false })
+  const updated = await chrome.tabs.get(tab.id).catch(() => tab)
+  return {
+    tabId: tab.id,
+    url: updated.url ?? url,
+    loaded,
+    settled,
+    ...(observation ? { observation } : {}),
+  }
+}
+
 async function snapshot(params) {
   const tab = await resolveTab(params?.tabId)
   const tabId = tab.id
@@ -262,6 +288,10 @@ async function handleRequest(method, params) {
       return keyAction(await resolveTab(params?.tabId), params)
     case "page.upload":
       return uploadAction(await resolveTab(params?.tabId), params)
+    case "page.batch":
+      return runBatch(await resolveTab(params?.tabId), params, navigateTab)
+    case "page.fill":
+      return runFill(await resolveTab(params?.tabId), params, navigateTab)
     case "page.text": {
       const tab = await resolveTab(params?.tabId)
       await waitForLoad(tab.id)
@@ -270,33 +300,8 @@ async function handleRequest(method, params) {
       if (params?.waitFor) await waitForCondition(tab.id, params.waitFor)
       return captureText(tab.id)
     }
-    case "page.navigate": {
-      const tab = await resolveTab(params?.tabId)
-      const raw = String(params?.url ?? "").trim()
-      if (!raw) throw new Error("navigate needs a url")
-      const url = /^[a-z][a-z0-9+.-]*:/i.test(raw) ? raw : `https://${raw}`
-      await ensureAttached(tab.id).catch(() => false)
-      clearInflight(tab.id)
-      const sameDoc = isSameDocumentNavigation(tab.url ?? "", url)
-      const waitComplete =
-        sameDoc || (tab.url === url && url === "about:blank")
-          ? null
-          : waitForNextComplete(tab.id)
-      await chrome.tabs.update(tab.id, { url })
-      const loaded = waitComplete ? await waitComplete : true
-      await ensureAttached(tab.id)
-      const settled = await settlePage(tab.id, { maxWaitMs: 2500 })
-      if (params?.waitFor) await waitForCondition(tab.id, params.waitFor)
-      const observation = await observeTab(tab.id, params?.observe, { settle: false })
-      const updated = await chrome.tabs.get(tab.id).catch(() => tab)
-      return {
-        tabId: tab.id,
-        url: updated.url ?? url,
-        loaded,
-        settled,
-        ...(observation ? { observation } : {}),
-      }
-    }
+    case "page.navigate":
+      return navigateTab(await resolveTab(params?.tabId), params)
     case "page.copy":
       return copyElementValue(await resolveTab(params?.tabId), params)
     case "page.screenshot": {

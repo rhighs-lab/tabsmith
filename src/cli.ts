@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { readFile } from "node:fs/promises"
 import path from "node:path"
 import { Effect } from "effect"
 import { bestEffort } from "./best-effort.ts"
@@ -235,6 +236,40 @@ const reloadExtension = async (json: boolean): Promise<number> => {
   }
 }
 
+const parseJsonSteps = async (flags: ParsedArgs["flags"]): Promise<browser.BatchStepInput[]> => {
+  const file = stringFlag(flags, "file")
+  const raw =
+    file !== undefined
+      ? file === "-"
+        ? await new Response(Bun.stdin.stream()).text()
+        : await readFile(path.resolve(file), "utf8")
+      : stringFlag(flags, "steps")
+  if (raw === undefined) throw new Error("batch needs --steps <json> or --file <path|->")
+  const parsed: unknown = JSON.parse(raw)
+  if (!Array.isArray(parsed)) throw new Error("batch steps must be a JSON array")
+  return parsed as browser.BatchStepInput[]
+}
+
+const parseFillFields = (
+  flags: ParsedArgs["flags"],
+  positionals: readonly string[],
+): browser.FillFieldInput[] => {
+  const raw = stringFlag(flags, "fields")
+  if (raw !== undefined) {
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) throw new Error("fill --fields must be a JSON array")
+    return parsed as browser.FillFieldInput[]
+  }
+  if (positionals.length === 0) {
+    throw new Error("fill needs --fields <json> or target=value pairs")
+  }
+  return positionals.map((entry) => {
+    const idx = entry.indexOf("=")
+    if (idx <= 0) throw new Error(`fill argument must be target=value: ${entry}`)
+    return { target: entry.slice(0, idx), value: entry.slice(idx + 1) }
+  })
+}
+
 const fail = (message: string): number => {
   console.error(message)
   console.error(usage)
@@ -375,6 +410,50 @@ const main = async () => {
           files: positionals,
           waitFor: waitForFlags(flags),
           observe: observeFlag(flags),
+          reveal,
+        }),
+      )
+      return
+    }
+    case "batch": {
+      let steps: browser.BatchStepInput[]
+      try {
+        steps = await parseJsonSteps(flags)
+      } catch (error) {
+        process.exitCode = fail(error instanceof Error ? error.message : String(error))
+        return
+      }
+      process.exitCode = await withObservedTool(json, flags, tabId, (state) =>
+        browser.batch(state, {
+          tabId,
+          steps,
+          observe: observeFlag(flags),
+          cursor: cursorFlag(flags),
+          timeoutMs: numberFlag(flags, "timeout"),
+          reveal,
+        }),
+      )
+      return
+    }
+    case "fill": {
+      let fields: browser.FillFieldInput[]
+      try {
+        fields = parseFillFields(flags, positionals)
+      } catch (error) {
+        process.exitCode = fail(error instanceof Error ? error.message : String(error))
+        return
+      }
+      const rawSubmit = flags.submit
+      const submit =
+        rawSubmit === true ? true : typeof rawSubmit === "string" ? rawSubmit : undefined
+      process.exitCode = await withObservedTool(json, flags, tabId, (state) =>
+        browser.fill(state, {
+          tabId,
+          fields,
+          submit,
+          observe: observeFlag(flags),
+          cursor: cursorFlag(flags),
+          timeoutMs: numberFlag(flags, "timeout"),
           reveal,
         }),
       )

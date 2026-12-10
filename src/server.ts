@@ -1,23 +1,16 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
-import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js"
 import { Effect } from "effect"
 import { z } from "zod"
 import { bestEffort } from "./best-effort.ts"
 import { asPromiseChannel, createBrowserChannel } from "./channel.ts"
-import {
-  bridgePort,
-  EXTENSION_ORIGIN,
-  mcpHost,
-  mcpPath,
-  mcpPort,
-  stateFile,
-  storageFile,
-  VERSION,
-} from "./config.ts"
+import { bridgePort, EXTENSION_ORIGIN, stateFile, storageFile, VERSION } from "./config.ts"
+import { type HttpServer, startHttpServer } from "./http.ts"
 import { createFileStorage } from "./storage.ts"
 import type { ToolResult } from "./tools.ts"
 import * as browser from "./tools.ts"
+
+export type { HttpServer } from "./http.ts"
 
 const TOKEN_KEY = "extension-token"
 
@@ -45,6 +38,40 @@ const waitForSchema = z
   ])
   .optional()
   .describe("Wait for a selector, visible text, or URL pattern before returning.")
+
+const batchTargetSchema = z
+  .union([
+    z.string(),
+    z.object({
+      ref: z.string().optional(),
+      selector: z.string().optional(),
+      text: z.string().optional(),
+    }),
+  ])
+  .describe("Element target: snapshot ref, CSS selector, visible text, or {ref, selector, text}.")
+
+const batchStepSchema = z.object({
+  kind: z.enum(["click", "type", "key", "waitFor", "navigate", "snapshot"]),
+  target: batchTargetSchema.optional(),
+  ref: z.string().optional(),
+  selector: z.string().optional(),
+  text: z.string().optional(),
+  targetText: z.string().optional(),
+  value: z.string().optional(),
+  replace: z.boolean().optional(),
+  click: z.boolean().optional(),
+  clickCount: z.number().int().min(1).max(3).optional(),
+  x: z.number().optional(),
+  y: z.number().optional(),
+  key: z.string().optional(),
+  repeat: z.number().int().min(1).max(20).optional(),
+  url: z.string().optional(),
+  timeoutMs: z.number().int().positive().optional(),
+  scope: z.string().optional(),
+  filter: z.string().optional(),
+  limit: z.number().int().min(1).max(500).optional(),
+  cursor: z.boolean().optional(),
+})
 
 const createState = async (): Promise<browser.ToolState> => {
   const storage = createFileStorage(storageFile())
@@ -369,6 +396,100 @@ export const createMcpServer = (state: browser.ToolState): McpServer => {
       asResult(await browser.screenshot(state, tabId, { annotate, waitFor })),
   )
 
+  server.registerTool(
+    "browser_batch",
+    {
+      title: "Run action batch",
+      description:
+        "Execute an ordered list of click, type, key, waitFor, navigate, or snapshot steps in the extension in one round trip. Stops on first error and returns per-step results plus one final observation.",
+      inputSchema: {
+        tabId: z
+          .number()
+          .int()
+          .optional()
+          .describe("Tab id. Defaults to the last agent tab, then the active tab."),
+        steps: z
+          .array(batchStepSchema)
+          .min(1)
+          .max(50)
+          .describe("Ordered steps to execute (max 50)."),
+        observe: observeSchema,
+        cursor: z
+          .boolean()
+          .optional()
+          .describe("Show animated cursor during batch steps (default false)."),
+        timeoutMs: z
+          .number()
+          .int()
+          .positive()
+          .max(60_000)
+          .optional()
+          .describe("Total time budget in milliseconds (default 30000, max 60000)."),
+        reveal: z
+          .boolean()
+          .optional()
+          .describe("Set true to opt out of secret redaction in results."),
+      },
+    },
+    async (input) => asResult(await browser.batch(state, input)),
+  )
+
+  server.registerTool(
+    "browser_fill",
+    {
+      title: "Fill form fields",
+      description:
+        "Fill multiple form fields (optionally replacing existing values and submitting) in one round trip using the batch executor.",
+      inputSchema: {
+        tabId: z
+          .number()
+          .int()
+          .optional()
+          .describe("Tab id. Defaults to the last agent tab, then the active tab."),
+        fields: z
+          .array(
+            z.object({
+              target: batchTargetSchema.optional(),
+              ref: z.string().optional(),
+              selector: z.string().optional(),
+              targetText: z.string().optional(),
+              value: z.string().describe("Text value to type into the field."),
+              replace: z
+                .boolean()
+                .optional()
+                .describe("Replace existing field value (default true)."),
+            }),
+          )
+          .min(1)
+          .max(49)
+          .describe("Ordered list of fields to fill."),
+        submit: z
+          .union([z.boolean(), batchTargetSchema])
+          .optional()
+          .describe(
+            "Set true to press Enter, or pass a button target (ref, selector, or label) to click.",
+          ),
+        observe: observeSchema,
+        cursor: z
+          .boolean()
+          .optional()
+          .describe("Show animated cursor during form fill (default false)."),
+        timeoutMs: z
+          .number()
+          .int()
+          .positive()
+          .max(60_000)
+          .optional()
+          .describe("Total time budget in milliseconds (default 30000, max 60000)."),
+        reveal: z
+          .boolean()
+          .optional()
+          .describe("Set true to opt out of secret redaction in results."),
+      },
+    },
+    async (input) => asResult(await browser.fill(state, input)),
+  )
+
   return server
 }
 
@@ -390,94 +511,9 @@ export async function startStdio(): Promise<void> {
   process.on("SIGTERM", shutdown)
 }
 
-type HttpSession = {
-  readonly server: McpServer
-  readonly transport: WebStandardStreamableHTTPServerTransport
-}
-
-const rpcError = (status: number, message: string): Response =>
-  Response.json({ jsonrpc: "2.0", error: { code: -32000, message }, id: null }, { status })
-
-export type HttpServer = {
-  readonly port: number
-  readonly url: string
-  readonly stop: () => Promise<void>
-}
-
-export async function serveHttp(
+export const serveHttp = (
   options: { readonly port?: number; readonly path?: string } = {},
-): Promise<HttpServer> {
-  const state = await createState()
-  const sessions = new Map<string, HttpSession>()
-  const path = options.path ?? mcpPath()
-
-  const openSession = async (): Promise<WebStandardStreamableHTTPServerTransport> => {
-    const server = createMcpServer(state)
-    const transport: WebStandardStreamableHTTPServerTransport =
-      new WebStandardStreamableHTTPServerTransport({
-        sessionIdGenerator: () => crypto.randomUUID(),
-        onsessioninitialized: (sessionId) => {
-          sessions.set(sessionId, { server, transport })
-        },
-        onsessionclosed: (sessionId) => {
-          sessions.delete(sessionId)
-        },
-      })
-    transport.onclose = () => {
-      const sessionId = transport.sessionId
-      if (sessionId !== undefined) sessions.delete(sessionId)
-    }
-    await server.connect(transport)
-    return transport
-  }
-
-  const handle = async (request: Request): Promise<Response> => {
-    if (new URL(request.url).pathname !== path) return rpcError(404, "not found")
-    const sessionId = request.headers.get("mcp-session-id") ?? undefined
-
-    if (request.method === "POST") {
-      if (sessionId === undefined) return (await openSession()).handleRequest(request)
-      const session = sessions.get(sessionId)
-      if (session === undefined) return rpcError(404, "unknown session")
-      return session.transport.handleRequest(request)
-    }
-
-    if (request.method === "GET" || request.method === "DELETE") {
-      if (sessionId === undefined) return rpcError(400, "missing mcp-session-id")
-      const session = sessions.get(sessionId)
-      if (session === undefined) return rpcError(400, "unknown mcp-session-id")
-      const response = await session.transport.handleRequest(request)
-      if (request.method === "DELETE") {
-        sessions.delete(sessionId)
-        await bestEffort("closing the MCP session", () => session.server.close())
-      }
-      return response
-    }
-
-    return rpcError(405, "method not allowed")
-  }
-
-  const http = Bun.serve({
-    hostname: mcpHost(),
-    port: options.port ?? mcpPort(),
-    fetch: handle,
-  })
-
-  const stop = async () => {
-    for (const session of sessions.values())
-      await bestEffort("closing an MCP session", () => session.server.close())
-    sessions.clear()
-    await http.stop()
-    await bestEffort("stopping the channel", () => state.channel.stop())
-  }
-
-  const bound = http.port
-  if (bound === undefined) {
-    await stop()
-    throw new Error("the MCP HTTP server did not report a port")
-  }
-  return { port: bound, url: `http://${mcpHost()}:${bound}${path}`, stop }
-}
+): Promise<HttpServer> => startHttpServer(createState, createMcpServer, options)
 
 export async function startHttp(): Promise<void> {
   const server = await serveHttp()

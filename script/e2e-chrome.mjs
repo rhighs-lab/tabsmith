@@ -297,6 +297,63 @@ const fixtureServer = Bun.serve({
         { headers: { "content-type": "text/html; charset=utf-8" } },
       )
     }
+    if (pathname === "/batch-demo") {
+      return new Response(
+        `<!doctype html><html><head><meta charset="utf-8"><title>Batch Demo</title></head><body>
+          <input id="event-input" type="text" placeholder="Search event" />
+          <div id="event-results" role="listbox"></div>
+          <div id="added-events"></div>
+          <form id="consent-form">
+            <label for="app-name">App Name</label>
+            <input id="app-name" type="text" value="Old App" />
+            <label for="support-email">Support Email</label>
+            <input id="support-email" type="text" value="" />
+            <button id="save-consent" type="submit">Save Consent</button>
+          </form>
+          <div id="consent-result">pending</div>
+          <script>
+            const catalog = [
+              "app_mention",
+              "message.channels",
+              "message.im",
+              "reaction_added",
+              "channel_created",
+            ]
+            const added = []
+            const input = document.getElementById("event-input")
+            const results = document.getElementById("event-results")
+            const renderOptions = () => {
+              const q = input.value.trim().toLowerCase()
+              results.textContent = ""
+              if (!q) return
+              for (const name of catalog.filter((item) => item.includes(q))) {
+                const opt = document.createElement("div")
+                opt.setAttribute("role", "option")
+                opt.style.cssText = "padding:4px;cursor:pointer"
+                opt.textContent = name
+                opt.addEventListener("click", () => {
+                  added.push(name)
+                  document.getElementById("added-events").textContent = "events:" + added.join(",")
+                  input.value = ""
+                  results.textContent = ""
+                })
+                results.appendChild(opt)
+              }
+            }
+            input.addEventListener("input", renderOptions)
+            document.getElementById("consent-form").addEventListener("submit", (e) => {
+              e.preventDefault()
+              document.getElementById("consent-result").textContent =
+                "saved:" +
+                document.getElementById("app-name").value +
+                "|" +
+                document.getElementById("support-email").value
+            })
+          </script>
+        </body></html>`,
+        { headers: { "content-type": "text/html; charset=utf-8" } },
+      )
+    }
     return new Response("not found", { status: 404 })
   },
 })
@@ -677,6 +734,64 @@ try {
     throw new Error("annotated screenshot did not return annotated PNG")
   }
   log("rich snapshot (roles, state, shadow DOM, iframe, scope/filter, truncation, annotated shot) ok")
+
+  await bridge.request("page.navigate", { tabId: tab.id, url: `${fixtureUrl}/batch-demo` })
+  const eventsToAdd = [
+    "app_mention",
+    "message.channels",
+    "message.im",
+    "reaction_added",
+    "channel_created",
+  ]
+  const batchSteps = eventsToAdd.flatMap((name) => [
+    { kind: "type", selector: "#event-input", value: name, replace: true },
+    { kind: "waitFor", text: name, timeoutMs: 2000 },
+    { kind: "click", text: name },
+  ])
+  const batchRes = await bridge.request("page.batch", {
+    tabId: tab.id,
+    steps: batchSteps,
+    observe: "text",
+  })
+  if (
+    !batchRes.ok ||
+    batchRes.completed !== batchSteps.length ||
+    !String(batchRes.observation?.text ?? "").includes(`events:${eventsToAdd.join(",")}`)
+  ) {
+    throw new Error(`5-event batch failed: ${JSON.stringify(batchRes)}`)
+  }
+  const fillRes = await bridge.request("page.fill", {
+    tabId: tab.id,
+    fields: [
+      { target: "App Name", value: "Tabsmith Prod" },
+      { target: "#support-email", value: "ops@example.com" },
+    ],
+    submit: "Save Consent",
+    observe: "text",
+  })
+  if (
+    !fillRes.ok ||
+    !String(fillRes.observation?.text ?? "").includes("saved:Tabsmith Prod|ops@example.com")
+  ) {
+    throw new Error(`form fill failed: ${JSON.stringify(fillRes)}`)
+  }
+  const failBatch = await bridge.request("page.batch", {
+    tabId: tab.id,
+    steps: [
+      { kind: "key", key: "Tab" },
+      { kind: "click", selector: "#does-not-exist" },
+      { kind: "key", key: "Enter" },
+    ],
+  })
+  if (
+    failBatch.ok !== false ||
+    failBatch.failedIndex !== 1 ||
+    !failBatch.observation ||
+    failBatch.observation.kind !== "snapshot"
+  ) {
+    throw new Error(`expected failed batch with index 1 and snapshot: ${JSON.stringify(failBatch)}`)
+  }
+  log("browser_batch (5 events + failure snapshot) and browser_fill ok")
 
   console.log("\nE2E OK")
 } finally {

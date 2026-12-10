@@ -1,4 +1,14 @@
 ((target) => {
+  const REF_PATTERN = /^e\d{1,4}$/
+
+  const unwrapControl = (found, preferInput) => {
+    if (!found || !found.el) return null
+    if (preferInput && found.el.tagName === "LABEL" && found.el.control) {
+      return { el: found.el.control, frames: found.frames }
+    }
+    return found
+  }
+
   const queryDeep = (root, selector, frames = []) => {
     try {
       const direct = root.querySelector(selector)
@@ -26,7 +36,7 @@
     return null
   }
 
-  const findByTextDeep = (root, needle, frames = []) => {
+  const findByTextDeep = (root, needle, preferInput, frames = []) => {
     const wanted = needle.trim().toLowerCase()
     const matches = []
     const walk = (nodeRoot, curFrames) => {
@@ -37,13 +47,31 @@
         }
         const rect = el.getBoundingClientRect()
         if (rect.width >= 4 && rect.height >= 4) {
-          const text = String(el.innerText || el.getAttribute("aria-label") || el.getAttribute("title") || "")
+          const text = String(
+            el.innerText ||
+              el.getAttribute("aria-label") ||
+              el.getAttribute("placeholder") ||
+              el.getAttribute("title") ||
+              el.getAttribute("name") ||
+              "",
+          )
             .trim()
             .split(/\s+/)
             .join(" ")
             .toLowerCase()
           if (text && (text === wanted || text.includes(wanted))) {
-            matches.push({ el, frames: curFrames, exact: text === wanted, len: text.length })
+            const tag = el.tagName.toLowerCase()
+            const inputBonus =
+              preferInput && (tag === "input" || tag === "textarea" || tag === "select" || tag === "label")
+                ? 1
+                : 0
+            matches.push({
+              el,
+              frames: curFrames,
+              inputBonus,
+              exact: text === wanted,
+              len: text.length,
+            })
           }
         }
         if (el.shadowRoot) walk(el.shadowRoot, curFrames)
@@ -58,20 +86,36 @@
     }
     walk(root, frames)
     if (matches.length === 0) return null
-    matches.sort((a, b) => Number(b.exact) - Number(a.exact) || a.len - b.len)
-    return { el: matches[0].el, frames: matches[0].frames }
+    matches.sort(
+      (a, b) =>
+        b.inputBonus - a.inputBonus || Number(b.exact) - Number(a.exact) || a.len - b.len,
+    )
+    return unwrapControl({ el: matches[0].el, frames: matches[0].frames }, preferInput)
   }
 
+  const preferInput = Boolean(target.preferInput)
   if (typeof target.ref === "string") {
     const cached = window.__tabsmithRefs?.get(target.ref)
-    if (cached && cached.el && cached.el.isConnected) return cached
-    return queryDeep(document, `[data-tabsmith-ref="${target.ref}"]`)
+    if (cached && cached.el && cached.el.isConnected) return unwrapControl(cached, preferInput)
+    return unwrapControl(queryDeep(document, `[data-tabsmith-ref="${target.ref}"]`), preferInput)
   }
   if (typeof target.selector === "string") {
-    return queryDeep(document, target.selector)
+    return unwrapControl(queryDeep(document, target.selector), preferInput)
   }
   if (typeof target.text === "string" && target.text.trim().length > 0) {
-    return findByTextDeep(document, target.text)
+    return findByTextDeep(document, target.text, preferInput)
+  }
+  if (typeof target.smart === "string" && target.smart.trim().length > 0) {
+    const raw = target.smart.trim()
+    if (REF_PATTERN.test(raw)) {
+      const cached = window.__tabsmithRefs?.get(raw)
+      if (cached && cached.el && cached.el.isConnected) return unwrapControl(cached, preferInput)
+      const byRef = queryDeep(document, `[data-tabsmith-ref="${raw}"]`)
+      if (byRef) return unwrapControl(byRef, preferInput)
+    }
+    const bySelector = queryDeep(document, raw)
+    if (bySelector) return unwrapControl(bySelector, preferInput)
+    return findByTextDeep(document, raw, preferInput)
   }
   return null
 })

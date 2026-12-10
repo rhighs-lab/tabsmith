@@ -17,6 +17,14 @@ import { validateUploadFiles } from "./upload.ts"
 
 export type ObserveMode = "none" | "snapshot" | "text" | "screenshot"
 
+export {
+  type BatchStepInput,
+  type BatchTargetInput,
+  batch,
+  type FillFieldInput,
+  fill,
+} from "./tools-batch.ts"
+
 export type WaitForInput =
   | string
   | {

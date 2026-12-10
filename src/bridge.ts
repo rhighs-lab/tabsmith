@@ -68,6 +68,8 @@ const FORWARDABLE = new Set([
   "page.pointer",
   "page.key",
   "page.upload",
+  "page.batch",
+  "page.fill",
   "page.text",
   "page.navigate",
   "page.screenshot",

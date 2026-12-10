@@ -104,6 +104,10 @@ Usage:
                            Press a named key or chord (Enter, ArrowDown, Meta+A)
   tabsmith upload <file...> [--ref e1 | --selector css] [--observe mode] [--tab n]
                            Attach allow-listed local file(s) to a file input
+  tabsmith batch (--steps json | --file path) [--observe mode] [--timeout ms] [--tab n]
+                           Run an ordered list of steps in one round trip
+  tabsmith fill (--fields json | target=value...) [--submit [target]] [--observe mode] [--tab n]
+                           Fill multiple form fields and optionally submit
   tabsmith text [--tab n] [--reveal]
                            Read the visible page text
   tabsmith copy (--ref e1 | --selector css) [--out file|-] [--tab n]

@@ -193,4 +193,77 @@ describe("tools waitFor and cursor defaults", () => {
       expect(textPart.text).toContain('role=option "app_mention" [selected]')
     }
   })
+
+  test("batch enforces step cap and formats failing step index with observation", async () => {
+    const { channel } = makeChannel(() => ({
+      tabId: 7,
+      ok: false,
+      completed: 1,
+      total: 3,
+      failedIndex: 1,
+      error: "target not found — take a fresh snapshot",
+      steps: [
+        { index: 0, kind: "click", ok: true, target: "Add Event" },
+        { index: 1, kind: "click", ok: false, error: "target not found — take a fresh snapshot" },
+      ],
+      observation: {
+        kind: "snapshot",
+        title: "Events",
+        url: "https://slack.example/events",
+        elements: [{ ref: "e1", tag: "button", text: "Retry" }],
+      },
+    }))
+
+    const tooMany = await browser.batch(
+      { channel },
+      { steps: Array.from({ length: 51 }, () => ({ kind: "key" as const, key: "Tab" })) },
+    )
+    expect(String(tooMany.metadata.error)).toContain("exceeds limit of 50")
+
+    const failed = await browser.batch(
+      { channel },
+      {
+        tabId: 7,
+        steps: [
+          { kind: "click", text: "Add Event" },
+          { kind: "click", selector: "#missing" },
+          { kind: "key", key: "Enter" },
+        ],
+      },
+    )
+    expect(failed.metadata.error).toContain("target not found")
+    const textPart = failed.content[0]
+    expect(textPart?.type).toBe("text")
+    if (textPart?.type === "text") {
+      expect(textPart.text).toContain("Batch failed at step 1/3")
+      expect(textPart.text).toContain('[e1] button "Retry"')
+    }
+  })
+
+  test("fill forwards fields and submit to page.fill", async () => {
+    const { channel, calls } = makeChannel(() => ({
+      tabId: 8,
+      ok: true,
+      completed: 3,
+      total: 3,
+      steps: [
+        { index: 0, kind: "type", ok: true, value: "Tabsmith" },
+        { index: 1, kind: "type", ok: true, value: "https://example.com/cb" },
+        { index: 2, kind: "click", ok: true, target: "Save" },
+      ],
+    }))
+    const res = await browser.fill(
+      { channel },
+      {
+        tabId: 8,
+        fields: [
+          { target: "App Name", value: "Tabsmith" },
+          { target: "#redirect", value: "https://example.com/cb" },
+        ],
+        submit: "Save",
+      },
+    )
+    expect(calls[0]?.method).toBe("page.fill")
+    expect(res.metadata.error).toBeUndefined()
+  })
 })
