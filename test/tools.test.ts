@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
+import { readFile } from "node:fs/promises"
+import path from "node:path"
 import type { PromiseBrowserChannel } from "../src/channel.ts"
 import { defaultCursor } from "../src/config.ts"
 import * as browser from "../src/tools.ts"
@@ -495,5 +497,16 @@ describe("tools waitFor and cursor defaults", () => {
     expect(scoped.content[0]?.type === "text" && scoped.content[0].text).toContain(
       "180 more characters",
     )
+  })
+
+  test("injected extension scripts parse cleanly after Biome formatting", async () => {
+    const dir = path.resolve("extension/injected")
+    for (const name of ["snapshot", "resolve"]) {
+      const raw = await readFile(path.join(dir, `${name}.js`), "utf8")
+      const stripped = raw.replace(/^\s*;+/, "")
+      expect(() => new Function(`return (${stripped})({})`)).not.toThrow()
+    }
+    const cursorRaw = await readFile(path.join(dir, "cursor.js"), "utf8")
+    expect(() => new Function(cursorRaw.replace(/^\s*;+/, ""))).not.toThrow()
   })
 })

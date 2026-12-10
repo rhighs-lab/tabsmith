@@ -177,7 +177,7 @@ export async function injectedScript(name) {
   if (!response.ok) {
     throw new Error(`injected script ${name} failed (${response.status})`)
   }
-  return response.text()
+  return (await response.text()).replace(/^\s*;+/, "")
 }
 
 export async function runInPage(tabId, name) {
