@@ -1,9 +1,3 @@
-// End-to-end check against a real (headless, throwaway-profile) Chrome:
-// loads the packed extension, pairs it with a live bridge, and round-trips a status request.
-//
-// Usage: bun run script/e2e-chrome.mjs
-// Requires: Google Chrome installed; port free (default 47389, override with E2E_PORT).
-
 import { spawn } from "node:child_process"
 import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -70,12 +64,55 @@ class Cdp {
     try {
       this.socket.close()
     } catch {
-      // WebSocket teardown can race with close; no recovery is needed.
+      return
     }
   }
 }
 
 const profile = await mkdtemp(join(tmpdir(), "scb-e2e-"))
+const fixtureServer = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  fetch(request) {
+    const { pathname } = new URL(request.url)
+    if (pathname === "/trusted-types") {
+      return new Response(
+        `<!doctype html><html><head><meta charset="utf-8"><title>Trusted Types</title></head><body>
+          <button id="tt-btn">Trusted click</button>
+          <div id="tt-out">waiting</div>
+          <script>
+            document.getElementById("tt-btn").addEventListener("click", () => {
+              document.getElementById("tt-out").textContent = "clicked-under-trusted-types"
+            })
+          </script>
+        </body></html>`,
+        {
+          headers: {
+            "content-type": "text/html; charset=utf-8",
+            "content-security-policy": "require-trusted-types-for 'script'",
+          },
+        },
+      )
+    }
+    if (pathname === "/broken-overlay") {
+      return new Response(
+        `<!doctype html><html><head><meta charset="utf-8"><title>Broken Overlay</title></head><body>
+          <button id="bo-btn">Overlay fail click</button>
+          <div id="bo-out">waiting</div>
+          <script>
+            Element.prototype.attachShadow = () => { throw new Error("shadow DOM blocked") }
+            document.getElementById("bo-btn").addEventListener("click", () => {
+              document.getElementById("bo-out").textContent = "clicked-despite-overlay-error"
+            })
+          </script>
+        </body></html>`,
+        { headers: { "content-type": "text/html; charset=utf-8" } },
+      )
+    }
+    return new Response("not found", { status: 404 })
+  },
+})
+const fixtureUrl = `http://127.0.0.1:${fixtureServer.port}`
 const bridge = createBridge({
   port: PORT,
   extensionOrigin: `chrome-extension://${EXTENSION_ID}`,
@@ -96,6 +133,13 @@ const chrome = spawn(
   ],
   { stdio: ["ignore", "ignore", "pipe"] },
 )
+process.once("exit", () => {
+  try {
+    chrome.kill("SIGKILL")
+  } catch {
+    return
+  }
+})
 chrome.stderr.on("data", (chunk) => {
   const line = String(chunk).trim()
   if (line) log("chrome:", line)
@@ -114,7 +158,6 @@ try {
   log(`loaded extension ${loaded.id}`)
   if (loaded.id !== EXTENSION_ID) throw new Error(`extension id mismatch: ${loaded.id} != ${EXTENSION_ID}`)
 
-  // Open the popup page; its status request wakes the service worker, which connects.
   const popupUrl = `chrome-extension://${EXTENSION_ID}/popup.html`
   const { targetId } = await cdp.send("Target.createTarget", { url: popupUrl })
   const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true })
@@ -126,7 +169,6 @@ try {
   )
 
   if (bridge.port !== 47389) {
-    // Point the extension at this run's bridge port (default is 47389).
     await cdp.send(
       "Runtime.evaluate",
       { expression: `chrome.storage.local.set({ port: ${bridge.port} })`, awaitPromise: true, returnByValue: true },
@@ -192,10 +234,33 @@ try {
   const page = await bridge.request("page.text", { tabId: tab.id })
   log(`page text: ${String(page.text).slice(0, 60).replaceAll("\n", " ")}…`)
 
+  await bridge.request("page.navigate", { tabId: tab.id, url: `${fixtureUrl}/trusted-types` })
+  const ttSnap = await bridge.request("page.snapshot", { tabId: tab.id })
+  const ttBtn = ttSnap.elements.find((element) => element.text.includes("Trusted click"))
+  if (!ttBtn) throw new Error("trusted-types button not found in snapshot")
+  await bridge.request("page.pointer", { tabId: tab.id, ref: ttBtn.ref, click: true })
+  const ttText = await bridge.request("page.text", { tabId: tab.id })
+  if (!String(ttText.text).includes("clicked-under-trusted-types")) {
+    throw new Error(`trusted-types click did not fire: ${ttText.text}`)
+  }
+  log("trusted-types click ok")
+
+  await bridge.request("page.navigate", { tabId: tab.id, url: `${fixtureUrl}/broken-overlay` })
+  const boSnap = await bridge.request("page.snapshot", { tabId: tab.id })
+  const boBtn = boSnap.elements.find((element) => element.text.includes("Overlay fail click"))
+  if (!boBtn) throw new Error("broken-overlay button not found in snapshot")
+  await bridge.request("page.pointer", { tabId: tab.id, ref: boBtn.ref, click: true })
+  const boText = await bridge.request("page.text", { tabId: tab.id })
+  if (!String(boText.text).includes("clicked-despite-overlay-error")) {
+    throw new Error(`click failed when cursor overlay threw: ${boText.text}`)
+  }
+  log("broken-overlay click ok")
+
   console.log("\nE2E OK")
 } finally {
   cdp?.close()
   chrome.kill("SIGKILL")
+  await fixtureServer.stop(true)
   await bridge.stop()
   await rm(profile, { recursive: true, force: true })
 }

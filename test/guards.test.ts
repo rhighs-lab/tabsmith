@@ -29,10 +29,7 @@ const tools = [
 
 const base = (): Map<string, string> =>
   new Map([
-    [
-      "src/bridge.ts",
-      'hostname: "127.0.0.1"\nurl.pathname === "/ws"\n/** Constant-time comparison over equal-length digests. */\n',
-    ],
+    ["src/bridge.ts", 'hostname: "127.0.0.1"\nurl.pathname === "/ws"\ntimingSafeEqual(a, b)\n'],
     ["src/channel.ts", "console.error('x')\n"],
     ["src/config.ts", "export const x = 1\n"],
     ["src/discovery.ts", "export const x = 1\n"],

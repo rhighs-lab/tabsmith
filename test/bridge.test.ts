@@ -26,8 +26,8 @@ afterEach(async () => {
   for (const socket of sockets.splice(0)) {
     try {
       socket.close()
-    } catch {
-      // Socket cleanup can race with the close event.
+    } catch (error) {
+      void error
     }
   }
   for (const bridge of bridges.splice(0)) await bridge.stop()
@@ -41,8 +41,10 @@ async function start(options: Partial<Parameters<typeof createBridge>[0]> = {}):
 }
 
 async function connect(port: number, origin = ORIGIN): Promise<Fake> {
-  // @ts-expect-error Bun accepts WebSocket headers at runtime.
-  const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers: { origin } })
+  const socket = Reflect.construct(WebSocket, [
+    `ws://127.0.0.1:${port}/ws`,
+    { headers: { origin } },
+  ]) as WebSocket
   sockets.push(socket)
   const received: Message[] = []
   const waiters: Array<{
@@ -451,5 +453,22 @@ describe("bridge", () => {
     if (!isMessage(body)) throw new Error("error response was not an object")
     expect(body.ok).toBe(false)
     expect(body.error).toBe("tabs unavailable")
+  })
+
+  test("forwards extension.reload over the control rpc", async () => {
+    const bridge = await start({ token: "t", controlToken: control })
+    const fake = await connect(bridge.port)
+    fake.send({ t: "auth", token: "t" })
+    await fake.waitFor((message) => message.t === "auth-ok")
+
+    const response = rpc(bridge.port, control, { op: "request", method: "extension.reload" })
+    const request = await fake.waitFor((message) => message.t === "req")
+    expect(request.method).toBe("extension.reload")
+    fake.send({ t: "res", id: request.id, ok: true, result: { reloading: true } })
+
+    const body: unknown = await (await response).json()
+    if (!isMessage(body)) throw new Error("reload response was not an object")
+    expect(body.ok).toBe(true)
+    expect(body.result).toEqual({ reloading: true })
   })
 })

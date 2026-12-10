@@ -11,7 +11,6 @@ let lastAgentTabId = null
 let status = { phase: "idle", paired: false, connected: false, error: null, bridgePort: DEFAULT_PORT }
 
 const attached = new Set()
-const injected = new Map()
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -249,15 +248,35 @@ async function evaluate(tabId, expression, awaitPromise = false) {
 }
 
 async function injectedScript(name) {
-  if (!injected.has(name)) {
-    const response = await fetch(chrome.runtime.getURL(`injected/${name}.js`))
-    injected.set(name, await response.text())
-  }
-  return injected.get(name)
+  const response = await fetch(chrome.runtime.getURL(`injected/${name}.js`), { cache: "no-store" })
+  if (!response.ok) throw new Error(`injected script ${name} failed (${response.status})`)
+  return response.text()
 }
 
 async function runInPage(tabId, name) {
   return evaluate(tabId, await injectedScript(name))
+}
+
+async function moveCursor(tabId, x, y, label) {
+  try {
+    await runInPage(tabId, "cursor")
+    await evaluate(
+      tabId,
+      `window.__tabsmithCursor && window.__tabsmithCursor.move(${x}, ${y}, ${JSON.stringify(label ?? "")})`,
+    )
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function rippleCursor(tabId, x, y) {
+  try {
+    await evaluate(tabId, `window.__tabsmithCursor && window.__tabsmithCursor.ripple(${x}, ${y})`)
+  } catch {
+    return false
+  }
+  return true
 }
 
 async function pointer(params) {
@@ -266,17 +285,13 @@ async function pointer(params) {
   await ensureAttached(tabId)
   const point = await resolvePoint(tabId, params)
 
-  await runInPage(tabId, "cursor")
-  await evaluate(
-    tabId,
-    `window.__tabsmithCursor && window.__tabsmithCursor.move(${point.x}, ${point.y}, ${JSON.stringify(point.label ?? "")})`,
-  )
-  await delay(460)
+  const cursorShown = await moveCursor(tabId, point.x, point.y, point.label)
+  if (cursorShown) await delay(460)
   await cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y })
 
   let clicked = false
   if (params?.click) {
-    await evaluate(tabId, `window.__tabsmithCursor && window.__tabsmithCursor.ripple(${point.x}, ${point.y})`)
+    if (cursorShown) await rippleCursor(tabId, point.x, point.y)
     await cdp(tabId, "Input.dispatchMouseEvent", {
       type: "mousePressed",
       x: point.x,
@@ -379,7 +394,6 @@ async function handleRequest(method, params) {
       try {
         groupId = await ensureGroup(tab.windowId, tab.id)
       } catch {
-        // Grouping is optional; a tab must still open when Chrome rejects the operation.
         groupId = null
       }
       return { id: tab.id, windowId: tab.windowId, url: tab.url ?? url, active: tab.active, groupId }
@@ -419,6 +433,9 @@ async function handleRequest(method, params) {
       const shot = await cdp(tab.id, "Page.captureScreenshot", { format: "png" })
       return { tabId: tab.id, data: shot.data }
     }
+    case "extension.reload":
+      setTimeout(() => chrome.runtime.reload(), 50)
+      return { reloading: true }
     default:
       throw new Error(`unknown method: ${method}`)
   }
@@ -452,7 +469,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       try {
         socket?.close()
       } catch {
-        // WebSocket teardown can race with close; no recovery is needed.
+        socket = null
       }
       socket = null
       void connect()

@@ -100,6 +100,8 @@ Usage:
                            Capture the tab as a PNG (default: ./tabsmith-<tab>-<time>.png)
   tabsmith service [install|start|stop|restart|uninstall] [--json]
                            Keep the HTTP server running under launchd (macOS)
+  tabsmith extension reload
+                           Reload the Chrome extension service worker
   tabsmith extension-path  Print the unpacked Chrome extension path
   tabsmith --help          Show this help
 
@@ -311,6 +313,41 @@ const service = async (action: string, json: boolean): Promise<number> => {
   return process.exitCode === 1 ? 1 : 0
 }
 
+const reloadExtension = async (json: boolean): Promise<number> => {
+  const channel = await openChannel()
+  try {
+    await channel.request("extension.reload")
+    let reconnected = false
+    const deadline = Date.now() + 5_000
+    await Bun.sleep(250)
+    while (Date.now() < deadline) {
+      const current = await channel.status()
+      if (current.connected) {
+        reconnected = true
+        break
+      }
+      await Bun.sleep(150)
+    }
+    if (json) {
+      console.log(JSON.stringify({ ok: true, reconnected }, null, 2))
+    } else {
+      console.log(
+        reconnected
+          ? "Reloaded Tabsmith Browser Bridge and reconnected."
+          : "Triggered Tabsmith Browser Bridge reload (reconnecting in background).",
+      )
+    }
+    return 0
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    if (json) console.log(JSON.stringify({ ok: false, error: message }, null, 2))
+    else console.error(`Cannot reload the extension: ${message}`)
+    return 1
+  } finally {
+    await bestEffort("releasing the browser bridge", () => channel.stop())
+  }
+}
+
 const main = async () => {
   const command = process.argv[2] ?? "mcp"
   const { flags, positionals } = parseArgs(process.argv.slice(3))
@@ -392,6 +429,19 @@ const main = async () => {
     case "service":
       process.exitCode = await service(positionals[0] ?? "status", json)
       return
+    case "extension": {
+      const action = positionals[0]
+      if (action === "reload") {
+        process.exitCode = await reloadExtension(json)
+        return
+      }
+      if (action === "path") {
+        console.log(path.resolve(extensionPath()))
+        return
+      }
+      process.exitCode = fail(`Unknown extension action: ${action ?? "(missing)"}`)
+      return
+    }
     case "extension-path":
       console.log(path.resolve(extensionPath()))
       return

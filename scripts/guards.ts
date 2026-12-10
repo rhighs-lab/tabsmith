@@ -98,7 +98,6 @@ export function checkUnsafePatterns(files: Files): GuardResult {
     [/catch\s*\{\s*\}/, "empty catch"],
   ]
   for (const [file, content] of entries(files, (file) => /^(src|scripts|test)\//.test(file))) {
-    // The guard and its fixtures name the banned shapes on purpose.
     if (file === "scripts/guards.ts" || file === "test/guards.test.ts") continue
     for (const [pattern, label] of banned) {
       if (pattern.test(content)) errors.push(`${file} contains a banned ${label}`)
@@ -139,11 +138,11 @@ export function checkComments(files: Files): GuardResult {
       errors.push(`${file}: ${commentLines} comment lines exceeds the ${MAX_COMMENT_LINES} ceiling`)
     }
   }
-  if (!files.get("src/bridge.ts")?.includes("Constant-time")) {
-    errors.push("src/bridge.ts must keep the constant-time token comparison rationale")
+  if (!files.get("src/bridge.ts")?.includes("timingSafeEqual")) {
+    errors.push("src/bridge.ts must compare secrets with timingSafeEqual")
   }
-  if (!files.get("src/server.ts")?.includes("MCP owns stdout")) {
-    errors.push("src/server.ts must state why runtime logging goes to stderr")
+  if (!files.get("src/server.ts")?.includes("console.error(")) {
+    errors.push("src/server.ts must log runtime messages to stderr")
   }
   return result(errors)
 }
@@ -197,7 +196,6 @@ export function checkToolSurface(files: Files): GuardResult {
   return result(errors)
 }
 
-/** The CLI command that exposes each MCP tool. Both surfaces move together (GEN-EP-012). */
 export const TOOL_COMMANDS: Readonly<Record<string, string>> = {
   browser_status: "status",
   browser_pair: "pair",
@@ -274,7 +272,6 @@ const parseJson = (text: string | undefined): Record<string, unknown> | null => 
   }
 }
 
-// Chrome versions are dot-separated integers, so the rc suffix lives in version_name.
 export function checkVersion(files: Files): GuardResult {
   const pkg = parseJson(files.get("package.json"))
   const manifest = parseJson(files.get("extension/manifest.json"))

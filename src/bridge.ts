@@ -1,11 +1,11 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto"
+import { handlePairApproval, type PairApproval } from "./bridge-pair.ts"
 
 export type BridgeEvent = { readonly name: string; readonly data: unknown }
 
 export type ExtensionInfo = {
   readonly version?: string
   readonly browser?: string
-  /** Operational metadata only; capabilities never grant bridge authorization. */
   readonly capabilities?: readonly string[]
 }
 
@@ -17,14 +17,8 @@ export type PairingCode = {
 export interface BridgeOptions {
   readonly port: number
   readonly extensionOrigin: string
-  /** Durable token; absent until the first successful pairing. */
   readonly token?: string
-  /** Persists a newly issued token (plugin storage). */
   readonly onToken?: (token: string) => void | Promise<void>
-  /**
-   * Enables the loopback control RPC under POST /rpc with this bearer token:
-   * sibling local MCP servers forward status, pairing and requests through it.
-   */
   readonly controlToken?: string
   readonly onEvent?: (event: BridgeEvent) => void
   readonly authTimeoutMs?: number
@@ -40,11 +34,9 @@ export interface Bridge {
   readonly connected: boolean
   readonly paired: boolean
   readonly extension: ExtensionInfo | undefined
-  /** Recent connection/auth activity, newest last (bounded). */
   readonly events: readonly string[]
   start(): Promise<void>
   stop(): Promise<void>
-  /** Issues a fresh one-time pairing code, replacing any previous one. */
   pair(): PairingCode
   request<T = unknown>(method: string, params?: unknown, timeoutMs?: number): Promise<T>
 }
@@ -61,18 +53,13 @@ type Pending = {
   readonly socket: Bun.ServerWebSocket<SocketData>
 }
 
-type PairApproval = {
-  readonly socket: Bun.ServerWebSocket<SocketData>
-  readonly token: string
-  readonly expiresAt: number
-}
+type SocketApproval = PairApproval<Bun.ServerWebSocket<SocketData>>
 
 const DEFAULT_AUTH_TIMEOUT_MS = 10_000
 const DEFAULT_REQUEST_TIMEOUT_MS = 15_000
 const DEFAULT_HEARTBEAT_MS = 20_000
 const DEFAULT_STALE_MS = 60_000
 const PAIRING_TTL_MS = 300_000
-/** Extension methods a sibling location may forward over the control RPC. */
 const FORWARDABLE = new Set([
   "tabs.list",
   "tabs.open",
@@ -82,6 +69,7 @@ const FORWARDABLE = new Set([
   "page.text",
   "page.navigate",
   "page.screenshot",
+  "extension.reload",
 ])
 
 export const EXTENSION_CAPABILITIES = [
@@ -122,7 +110,6 @@ const staleExtensionError = (capability: string, extension: ExtensionInfo | unde
 
 const digest = (value: string): Buffer => createHash("sha256").update(value).digest()
 
-/** Constant-time comparison over equal-length digests. */
 function sameSecret(a: string, b: string): boolean {
   return timingSafeEqual(digest(a), digest(b))
 }
@@ -148,7 +135,7 @@ export function createBridge(options: BridgeOptions): Bridge {
   let extension: ExtensionInfo | undefined
   let authedSocket: Bun.ServerWebSocket<SocketData> | undefined
   const pending = new Map<string, Pending>()
-  const approvals = new Map<string, PairApproval>()
+  const approvals = new Map<string, SocketApproval>()
   const events: string[] = []
   let sequence = 0
 
@@ -158,11 +145,19 @@ export function createBridge(options: BridgeOptions): Bridge {
     log(message)
   }
 
+  const closeSocket = (socket: Bun.ServerWebSocket<SocketData>, code: number, reason: string) => {
+    try {
+      socket.close(code, reason)
+    } catch (error) {
+      log(`ignored socket close failure: ${describe(error)}`)
+    }
+  }
+
   const send = (socket: Bun.ServerWebSocket<SocketData>, payload: unknown) => {
     try {
       socket.send(JSON.stringify(payload))
-    } catch {
-      // A send can race with socket teardown; dropping the payload is safe.
+    } catch (error) {
+      log(`ignored socket send failure: ${describe(error)}`)
     }
   }
 
@@ -186,11 +181,7 @@ export function createBridge(options: BridgeOptions): Bridge {
   const closeUnauthenticated = (socket: Bun.ServerWebSocket<SocketData>, reason: string) => {
     record(`rejected: ${reason}`)
     send(socket, { t: "auth-fail", reason })
-    try {
-      socket.close(1008, reason)
-    } catch {
-      // WebSocket teardown can race with close; no recovery is needed.
-    }
+    closeSocket(socket, 1008, reason)
   }
 
   const acceptSocket = (socket: Bun.ServerWebSocket<SocketData>) => {
@@ -200,11 +191,7 @@ export function createBridge(options: BridgeOptions): Bridge {
     if (previous && previous !== socket) {
       extension = undefined
       failSocketPending(previous, new Error("browser bridge: extension connection replaced"))
-      try {
-        previous.close(1001, "replaced by a new connection")
-      } catch {
-        // WebSocket teardown can race with close; no recovery is needed.
-      }
+      closeSocket(previous, 1001, "replaced by a new connection")
     }
   }
 
@@ -327,90 +314,8 @@ export function createBridge(options: BridgeOptions): Bridge {
     }
   }
 
-  const approvalHtml = (title: string, body: string) => `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${title} · Tabsmith</title>
-<style>
-:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#08080a;color:#f4f4f5;font:15px/1.5 -apple-system,system-ui,sans-serif}
-main{width:min(420px,calc(100% - 40px));padding:28px;border:1px solid #2c2c36;border-radius:18px;background:#0f0f12}
-h1{font-size:18px;margin:0 0 6px}p{color:#a4a4ad;margin:0 0 20px}
-button{font:inherit;padding:9px 14px;border-radius:9px;border:0;cursor:pointer}
-.allow{background:#ef6642;color:#160b06}.deny{background:#26262a;color:#d4d4d8;margin-left:8px}
-code{color:#a4a4ad}.ok{color:#9cda7c}
-</style></head><body><main><h1>${title}</h1>${body}</main></body></html>`
-
-  const pairPage = (id: string, token: string, message = "") => {
-    const action = `/pair/${id}`
-    const body = `${message}
-<p>The Tabsmith Browser Bridge extension is asking to control this Chrome profile. It will be able to open tabs, click, type, and read pages you are signed into.</p>
-<form method="post" action="${action}">
-<input type="hidden" name="token" value="${token}">
-<button class="allow" name="decision" value="allow">Allow Tabsmith</button>
-<button class="deny" name="decision" value="deny">Deny</button>
-</form>
-<p style="margin-top:18px">Only approve if you just clicked Connect in the Tabsmith extension.</p>`
-    return approvalHtml("Connect Tabsmith", body)
-  }
-
-  const handlePairPage = async (request: Request, url: URL): Promise<Response> => {
-    const id = url.pathname.slice("/pair/".length)
-    const entry = approvals.get(id)
-    if (!entry || now() > entry.expiresAt) {
-      approvals.delete(id)
-      return new Response(
-        approvalHtml(
-          "Link expired",
-          "<p>This pairing link is no longer valid. Click Connect in the extension again.</p>",
-        ),
-        {
-          status: 410,
-          headers: { "content-type": "text/html; charset=utf-8" },
-        },
-      )
-    }
-
-    let presented = url.searchParams.get("token") ?? ""
-    let decision: string | undefined
-    if (request.method === "POST") {
-      const form = await request.formData().catch(() => undefined)
-      if (!form) return new Response("bad request", { status: 400 })
-      presented = String(form.get("token") ?? "")
-      decision = String(form.get("decision") ?? "")
-    }
-    if (!presented || !sameSecret(presented, entry.token)) {
-      return new Response("forbidden", { status: 403 })
-    }
-
-    if (request.method === "GET") {
-      return new Response(pairPage(id, entry.token), {
-        headers: { "content-type": "text/html; charset=utf-8" },
-      })
-    }
-
-    if (decision === "deny") {
-      send(entry.socket, { t: "pair-denied" })
-      approvals.delete(id)
-      return new Response(
-        approvalHtml(
-          "Request denied",
-          '<p class="ok">The extension was not connected. You can close this tab.</p>',
-        ),
-        { headers: { "content-type": "text/html; charset=utf-8" } },
-      )
-    }
-
-    if (decision !== "allow") return new Response("bad request", { status: 400 })
-
-    await issueToken(entry.socket)
-    approvals.delete(id)
-    return new Response(
-      approvalHtml(
-        "Connected",
-        '<p class="ok">Tabsmith is connected. You can close this tab.</p><script>setTimeout(()=>window.close(),1200)</script>',
-      ),
-      { headers: { "content-type": "text/html; charset=utf-8" } },
-    )
-  }
+  const handlePairPage = (request: Request, url: URL): Promise<Response> =>
+    handlePairApproval(request, url, { approvals, now, sameSecret, send, issueToken })
 
   const issuePairing = (): PairingCode => {
     const code = String(randomInt(0, 1_000_000)).padStart(6, "0")
@@ -551,11 +456,7 @@ code{color:#a4a4ad}.ok{color:#9cda7c}
         const socket = authedSocket
         if (!socket) return
         if (now() - socket.data.lastSeen > staleMs) {
-          try {
-            socket.close(1001, "stale")
-          } catch {
-            // WebSocket teardown can race with close; no recovery is needed.
-          }
+          closeSocket(socket, 1001, "stale")
           return
         }
         send(socket, { t: "ping" })
@@ -574,13 +475,7 @@ code{color:#a4a4ad}.ok{color:#9cda7c}
       const socket = authedSocket
       authedSocket = undefined
       extension = undefined
-      if (socket) {
-        try {
-          socket.close(1001, "bridge stopped")
-        } catch {
-          // WebSocket teardown can race with close; no recovery is needed.
-        }
-      }
+      if (socket) closeSocket(socket, 1001, "bridge stopped")
       const running = server
       server = undefined
       if (running) await running.stop(true)
