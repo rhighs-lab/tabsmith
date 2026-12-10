@@ -14,6 +14,7 @@ export const attached = new Set()
 const inflightByTab = new Map()
 const activeOpsByTab = new Map()
 const idleTimersByTab = new Map()
+const pendingDetachByTab = new Map()
 const MAX_REQUEST_AGE_MS = 5_000
 let idleDetachMs = 60_000
 let clipboardTail = Promise.resolve()
@@ -41,23 +42,33 @@ function clearIdleTimer(tabId) {
   }
 }
 
-export async function detachTab(tabId) {
+export async function detachTab(tabId, force = false) {
   clearIdleTimer(tabId)
+  if (!force && (activeOpsByTab.get(tabId) ?? 0) > 0) {
+    return
+  }
+  const existing = pendingDetachByTab.get(tabId)
+  if (existing) {
+    return existing
+  }
   if (!attached.has(tabId)) {
     return
   }
   attached.delete(tabId)
   inflightByTab.delete(tabId)
-  try {
-    await chrome.debugger.detach({ tabId })
-  } catch {
-    return
-  }
+  const task = chrome.debugger
+    .detach({ tabId })
+    .catch(() => undefined)
+    .finally(() => {
+      pendingDetachByTab.delete(tabId)
+    })
+  pendingDetachByTab.set(tabId, task)
+  return task
 }
 
 export async function detachAllTabs() {
   const ids = [...attached]
-  await Promise.all(ids.map((id) => detachTab(id)))
+  await Promise.all(ids.map((id) => detachTab(id, true)))
   return ids.length
 }
 
@@ -138,6 +149,10 @@ export function cdp(tabId, method, params = {}) {
 
 export async function ensureAttached(tabId) {
   clearIdleTimer(tabId)
+  const detaching = pendingDetachByTab.get(tabId)
+  if (detaching) {
+    await detaching
+  }
   if (attached.has(tabId)) {
     return
   }

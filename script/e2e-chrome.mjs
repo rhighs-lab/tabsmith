@@ -1030,6 +1030,7 @@ try {
       `expected idle debugger detach, still attached: ${JSON.stringify(afterIdle.attached)}`,
     )
   }
+  await bridge.request("status", { idleDetachMs: 60_000 })
   log("parallel sessions, multi-tab reads, clipboard lock, and idle debugger detach ok")
 
   const singleGroupCheck = new Set(multiOpen.tabs.map((item) => item.groupId))
