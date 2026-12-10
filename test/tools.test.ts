@@ -456,4 +456,37 @@ describe("tools waitFor and cursor defaults", () => {
     expect(netText).toContain("42ms")
     expect(netText).not.toContain(fakeSecret)
   })
+
+  test("scroll, history navigate, and scoped text forward options cleanly", async () => {
+    const { channel, calls } = makeChannel((method) => {
+      if (method === "page.scroll") {
+        return {
+          tabId: 4,
+          direction: "down",
+          scrollX: 0,
+          scrollY: 600,
+          maxScrollX: 0,
+          maxScrollY: 1800,
+        }
+      }
+      if (method === "page.navigate") {
+        return { tabId: 4, action: "back", url: "https://prev.test/", loaded: true }
+      }
+      return { title: "Scoped", url: "https://prev.test/", text: "A".repeat(300) }
+    })
+
+    const scrolled = await browser.scroll({ channel }, { tabId: 4, direction: "down", amount: 600 })
+    expect(calls[0]?.method).toBe("page.scroll")
+    expect(scrolled.content[0]?.type === "text" && scrolled.content[0].text).toContain("(0, 600)")
+
+    const backed = await browser.navigate({ channel }, 4, undefined, { action: "back" })
+    expect(calls[1]?.params).toEqual({ tabId: 4, action: "back" })
+    expect(backed.content[0]?.type === "text" && backed.content[0].text).toContain("(back)")
+
+    const scoped = await browser.text({ channel }, 4, { selector: "#card", maxChars: 120 })
+    expect(calls[2]?.params).toEqual({ tabId: 4, selector: "#card", maxChars: 120 })
+    expect(scoped.content[0]?.type === "text" && scoped.content[0].text).toContain(
+      "180 more characters",
+    )
+  })
 })

@@ -23,6 +23,7 @@ const tools = [
   "browser_group",
   "browser_snapshot",
   "browser_pointer",
+  "browser_scroll",
   "browser_key",
   "browser_dialog",
   "browser_console",

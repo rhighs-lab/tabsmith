@@ -16,6 +16,7 @@ import {
 export type DialogActionInput = "accept" | "dismiss"
 export type DialogPolicyInput = "accept" | "dismiss" | "none"
 export type ConsoleLevelInput = "all" | "error" | "warn" | "info" | "log" | "debug"
+export type ScrollDirectionInput = "up" | "down" | "left" | "right" | "top" | "bottom"
 
 type ConsoleEntry = {
   readonly level?: string
@@ -292,6 +293,62 @@ export const networkLogs = async (
     const message = describe(error)
     return {
       content: [{ type: "text", text: `Cannot read network requests: ${message}` }],
+      metadata: { error: message },
+    }
+  }
+}
+
+export const scroll = async (
+  state: ToolState,
+  input: {
+    readonly tabId?: number | undefined
+    readonly direction?: ScrollDirectionInput | undefined
+    readonly amount?: number | undefined
+    readonly ref?: string | undefined
+    readonly selector?: string | undefined
+    readonly intoView?: boolean | undefined
+    readonly waitFor?: WaitForInput | undefined
+    readonly observe?: ObserveMode | undefined
+    readonly reveal?: boolean | undefined
+  } = {},
+): Promise<ToolResult> => {
+  try {
+    const raw = await state.channel.request<{
+      tabId?: number
+      direction?: string
+      intoView?: boolean
+      container?: string
+      scrollX?: number
+      scrollY?: number
+      maxScrollX?: number
+      maxScrollY?: number
+      viewportWidth?: number
+      viewportHeight?: number
+      dialog?: DialogPayload
+      observation?: ObservationPayload
+    }>("page.scroll", { ...input, ...sessionField(state) }, requestTimeoutFor(input.waitFor))
+    const reveal = input.reveal === true
+    const redactedDialog = reveal ? raw.dialog : redactDialog(raw.dialog)
+    const redactedObs = reveal ? raw.observation : redactObservation(raw.observation)
+    const result = {
+      ...raw,
+      ...(redactedDialog === undefined ? {} : { dialog: redactedDialog }),
+      ...(redactedObs === undefined ? {} : { observation: redactedObs }),
+    }
+    const targetDesc = result.container ? ` (${result.container})` : ""
+    const dirDesc = result.direction ? ` ${result.direction}` : result.intoView ? " into view" : ""
+    const lines = [
+      `Scrolled${dirDesc}${targetDesc} on tab [${result.tabId ?? "?"}] to (${result.scrollX ?? 0}, ${result.scrollY ?? 0}) / max (${result.maxScrollX ?? 0}, ${result.maxScrollY ?? 0})`,
+    ]
+    if (result.dialog) lines.push(formatDialogLine(result.dialog))
+    return {
+      content: buildObservedContent(lines.join("\n"), result.observation),
+      metadata: { result },
+    }
+  } catch (error) {
+    const message = describe(error)
+    return {
+      content: [{ type: "text", text: `Cannot scroll: ${message}` }],
       metadata: { error: message },
     }
   }

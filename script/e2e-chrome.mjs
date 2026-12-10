@@ -422,6 +422,32 @@ const fixtureServer = Bun.serve({
         { headers: { "content-type": "text/html; charset=utf-8" } },
       )
     }
+    if (pathname === "/controls") {
+      return new Response(
+        `<!doctype html><html><head><meta charset="utf-8"><title>Controls Test</title></head><body>
+          <div id="scoped-card">Scoped Card Only: Alpha-Beta-Gamma</div>
+          <div id="noise">Unrelated Body Noise</div>
+          <label for="country">Country</label>
+          <select id="country">
+            <option value="us">United States</option>
+            <option value="de">Germany</option>
+            <option value="jp">Japan</option>
+          </select>
+          <div id="select-out">none</div>
+          <div id="scroll-box" style="height:100px;overflow:auto;border:1px solid #ccc">
+            <div style="height:600px">Scrollable Box Content</div>
+          </div>
+          <div style="height:2000px">Spacer</div>
+          <div id="far-footer">Far Footer Target</div>
+          <script>
+            document.getElementById("country").addEventListener("change", (e) => {
+              document.getElementById("select-out").textContent = "selected:" + e.target.value
+            })
+          </script>
+        </body></html>`,
+        { headers: { "content-type": "text/html; charset=utf-8" } },
+      )
+    }
     return new Response("not found", { status: 404 })
   },
 })
@@ -1031,6 +1057,56 @@ try {
     throw new Error(`failedOnly included 200 fetch: ${JSON.stringify(failedNet)}`)
   }
   log("console and network telemetry (errors, uncaught exception, failedOnly filter, clear) ok")
+
+  await bridge.request("page.navigate", { tabId: tab.id, url: `${fixtureUrl}/controls` })
+  const selectFill = await bridge.request("page.fill", {
+    tabId: tab.id,
+    fields: [{ target: "#country", value: "Germany" }],
+    observe: "text",
+  })
+  if (!selectFill.ok || !String(selectFill.observation?.text ?? "").includes("selected:de")) {
+    throw new Error(`native <select> fill failed: ${JSON.stringify(selectFill)}`)
+  }
+  const boxScroll = await bridge.request("page.scroll", {
+    tabId: tab.id,
+    selector: "#scroll-box",
+    direction: "down",
+    amount: 200,
+  })
+  if (boxScroll.scrollY < 100 || boxScroll.container !== "div#scroll-box") {
+    throw new Error(`container scroll failed: ${JSON.stringify(boxScroll)}`)
+  }
+  const winScroll = await bridge.request("page.scroll", {
+    tabId: tab.id,
+    selector: "#far-footer",
+    intoView: true,
+  })
+  if (winScroll.scrollY < 500) {
+    throw new Error(`scroll intoView failed: ${JSON.stringify(winScroll)}`)
+  }
+  const scopedText = await bridge.request("page.text", {
+    tabId: tab.id,
+    selector: "#scoped-card",
+  })
+  if (
+    !String(scopedText.text ?? "").includes("Alpha-Beta-Gamma") ||
+    String(scopedText.text ?? "").includes("Unrelated Body Noise")
+  ) {
+    throw new Error(`scoped text mismatch: ${JSON.stringify(scopedText)}`)
+  }
+  const wentBack = await bridge.request("page.navigate", { tabId: tab.id, action: "back" })
+  if (!String(wentBack.url ?? "").includes("/telemetry")) {
+    throw new Error(`navigate back failed: ${JSON.stringify(wentBack)}`)
+  }
+  const wentForward = await bridge.request("page.navigate", { tabId: tab.id, action: "forward" })
+  if (!String(wentForward.url ?? "").includes("/controls")) {
+    throw new Error(`navigate forward failed: ${JSON.stringify(wentForward)}`)
+  }
+  const reloaded = await bridge.request("page.navigate", { tabId: tab.id, action: "reload" })
+  if (!reloaded.loaded || !String(reloaded.url ?? "").includes("/controls")) {
+    throw new Error(`navigate reload failed: ${JSON.stringify(reloaded)}`)
+  }
+  log("scroll (container + intoView), native <select>, scoped text, and back/forward/reload ok")
 
   if (!pairedToken) throw new Error("paired token was not captured")
   await bridge.stop()

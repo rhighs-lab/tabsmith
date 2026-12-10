@@ -151,15 +151,20 @@ export const text = async (
   tabId: number | undefined,
   options: {
     readonly tabIds?: readonly number[] | undefined
+    readonly selector?: string | undefined
+    readonly maxChars?: number | undefined
     readonly waitFor?: WaitForInput | undefined
     readonly reveal?: boolean | undefined
   } = {},
 ): Promise<ToolResult> => {
   try {
+    const limit = options.maxChars ?? 6000
     const params = {
       tabId,
       ...sessionField(state),
       ...(options.tabIds && options.tabIds.length > 0 ? { tabIds: options.tabIds } : {}),
+      ...(options.selector === undefined ? {} : { selector: options.selector }),
+      ...(options.maxChars === undefined ? {} : { maxChars: options.maxChars }),
       ...(options.waitFor === undefined ? {} : { waitFor: options.waitFor }),
     }
     if (options.tabIds && options.tabIds.length > 0) {
@@ -175,7 +180,7 @@ export const text = async (
       })
       const blocks = results.map((entry) =>
         entry.ok
-          ? `=== Tab [${entry.tabId}] ===\n${formatText(entry)}`
+          ? `=== Tab [${entry.tabId}] ===\n${formatText(entry, limit)}`
           : `=== Tab [${entry.tabId}] ===\nerror: ${entry.error ?? "text read failed"}`,
       )
       return ok(blocks.join("\n\n"), { results })
@@ -187,7 +192,7 @@ export const text = async (
     )
     const result = options.reveal === true ? raw : redactTextPayload(raw)
     const body = (result.text ?? "").trim()
-    return ok(formatText(result), {
+    return ok(formatText(result, limit), {
       title: result.title,
       url: result.url,
       length: body.length,

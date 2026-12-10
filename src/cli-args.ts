@@ -4,6 +4,7 @@ import type {
   DialogActionInput,
   DialogPolicyInput,
   ObserveMode,
+  ScrollDirectionInput,
   WaitForInput,
 } from "./tools.ts"
 
@@ -24,6 +25,10 @@ const BOOLEAN_FLAGS = new Set([
   "dismiss",
   "clear",
   "failed",
+  "back",
+  "forward",
+  "reload",
+  "into-view",
 ])
 
 export type ParsedArgs = {
@@ -141,6 +146,25 @@ export const consoleLevelFlag = (flags: ParsedArgs["flags"]): ConsoleLevelInput 
   throw new Error("--level must be all, error, warn, info, log, or debug")
 }
 
+export const scrollDirectionFlag = (
+  flags: ParsedArgs["flags"],
+  positional?: string,
+): ScrollDirectionInput | undefined => {
+  const raw = stringFlag(flags, "direction") ?? positional
+  if (raw === undefined) return undefined
+  if (
+    raw === "up" ||
+    raw === "down" ||
+    raw === "left" ||
+    raw === "right" ||
+    raw === "top" ||
+    raw === "bottom"
+  ) {
+    return raw
+  }
+  throw new Error("--direction must be up, down, left, right, top, or bottom")
+}
+
 export const usage = `tabsmith ${VERSION}
 
 Usage:
@@ -161,7 +185,9 @@ Usage:
   tabsmith pointer (--ref e1 | --selector css | --x n --y n)
                    [--click] [--click-count 2|3] [--clipboard] [--text s] [--replace]
                    [--no-cursor] [--observe mode] [--tab n]
-                           Move, click, or type on the page
+                           Move, click, or type on the page (handles native <select>)
+  tabsmith scroll [up|down|left|right|top|bottom] [--amount n] [--ref e1 | --selector css] [--into-view] [--observe mode] [--tab n]
+                           Scroll the viewport or a scrollable element, or scroll a target into view
   tabsmith key <key> [--repeat n] [--ref e1 | --selector css] [--observe mode] [--tab n]
                            Press a named key or chord (Enter, ArrowDown, Meta+A)
   tabsmith dialog [--accept | --dismiss] [--prompt text] [--policy accept|dismiss|none] [--tab n]
@@ -176,12 +202,12 @@ Usage:
                            Run an ordered list of steps in one round trip
   tabsmith fill (--fields json | target=value...) [--submit [target]] [--observe mode] [--tab n]
                            Fill multiple form fields and optionally submit
-  tabsmith text [--tab n | --tabs n,m] [--reveal]
-                           Read the visible page text
+  tabsmith text [--tab n | --tabs n,m] [--selector css] [--max-chars n] [--reveal]
+                           Read the visible page text (optionally scoped to a selector)
   tabsmith copy (--ref e1 | --selector css) [--out file|-] [--tab n]
                            Copy a raw element value/text to a 0600 file or stdout
-  tabsmith navigate <url> [--tab n] [--observe mode]
-                           Load a URL in an existing tab
+  tabsmith navigate (<url> | --back | --forward | --reload) [--tab n] [--observe mode]
+                           Load a URL or navigate tab history
   tabsmith screenshot [--tab n | --tabs n,m] [--annotate] [--out file]
                            Capture the tab(s) as PNG (default: ./tabsmith-<tab>-<time>.png)
   tabsmith service [install|start|stop|restart|uninstall] [--json]

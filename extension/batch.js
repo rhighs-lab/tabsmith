@@ -1,5 +1,6 @@
-import { keyAction, pointerAction } from "./actions.js"
+import { extractTarget, keyAction, pointerAction } from "./actions.js"
 import { ensureAttached } from "./cdp.js"
+import { scrollAction } from "./controls.js"
 import { assertNoPendingDialog, hasPendingDialog, withDialogPolicy } from "./dialogs.js"
 import { captureSnapshot, observeTab } from "./observe.js"
 import { settlePage, waitForCondition, waitForLoad } from "./settle.js"
@@ -125,11 +126,14 @@ async function runSingleStep(tab, step, options) {
       return { matched: Boolean(res?.matched), elapsedMs: res?.elapsedMs ?? 0 }
     }
     case "navigate": {
-      if (typeof step.url !== "string" || !step.url.trim()) {
-        throw new Error("navigate step needs url")
+      const hasAction =
+        step.action === "back" || step.action === "forward" || step.action === "reload"
+      if (!hasAction && (typeof step.url !== "string" || !step.url.trim())) {
+        throw new Error("navigate step needs url or action (back, forward, reload)")
       }
       const res = await navigateTab(tab, {
         url: step.url,
+        action: step.action,
         waitFor: step.waitFor,
         dialog: step.dialog,
         dialogPrompt: step.dialogPrompt,
@@ -139,6 +143,20 @@ async function runSingleStep(tab, step, options) {
         loaded: res.loaded,
         settled: res.settled,
         ...(res.dialog ? { dialog: res.dialog } : {}),
+      }
+    }
+    case "scroll": {
+      const targetFields = normalizeTargetFields(step, false)
+      const target = extractTarget(targetFields)
+      const res = await scrollAction(
+        tab,
+        { direction: step.direction, amount: step.amount, intoView: step.intoView },
+        target,
+      )
+      return {
+        scrollX: res.scrollX,
+        scrollY: res.scrollY,
+        maxScrollY: res.maxScrollY,
       }
     }
     case "snapshot": {

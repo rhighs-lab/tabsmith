@@ -1,4 +1,4 @@
-import { copyElementValue, keyAction, pointerAction, uploadAction } from "./actions.js"
+import { copyElementValue, extractTarget, keyAction, pointerAction, uploadAction } from "./actions.js"
 import { runBatch, runFill } from "./batch.js"
 import {
   attached,
@@ -10,6 +10,7 @@ import {
   getIdleDetachMs,
   setIdleDetachMs,
 } from "./cdp.js"
+import { scrollAction } from "./controls.js"
 import {
   assertNoPendingDialog,
   currentDialogOutcome,
@@ -226,17 +227,38 @@ async function requestApproval() {
 }
 
 async function navigateTab(tab, params) {
+  const navAction =
+    typeof params?.action === "string" && params.action.trim().length > 0
+      ? params.action.trim().toLowerCase()
+      : null
   const raw = String(params?.url ?? "").trim()
-  if (!raw) throw new Error("navigate needs a url")
-  const url = /^[a-z][a-z0-9+.-]*:/i.test(raw) ? raw : `https://${raw}`
+  if (!navAction && !raw) {
+    throw new Error("navigate needs a url or action (back, forward, reload)")
+  }
+  if (navAction && navAction !== "back" && navAction !== "forward" && navAction !== "reload") {
+    throw new Error(`invalid navigate action: ${navAction} (use back, forward, or reload)`)
+  }
+  const url = raw ? (/^[a-z][a-z0-9+.-]*:/i.test(raw) ? raw : `https://${raw}`) : ""
   return withDialogPolicy(tab.id, params?.dialog, params?.dialogPrompt, async () => {
     await ensureAttached(tab.id).catch(() => false)
     assertNoPendingDialog(tab.id)
     clearInflight(tab.id)
-    const sameDoc = isSameDocumentNavigation(tab.url ?? "", url)
-    const waitComplete =
-      sameDoc || (tab.url === url && url === "about:blank") ? null : waitForNextComplete(tab.id)
-    await chrome.tabs.update(tab.id, { url })
+    let waitComplete = null
+    if (navAction === "back") {
+      waitComplete = waitForNextComplete(tab.id)
+      await chrome.tabs.goBack(tab.id)
+    } else if (navAction === "forward") {
+      waitComplete = waitForNextComplete(tab.id)
+      await chrome.tabs.goForward(tab.id)
+    } else if (navAction === "reload") {
+      waitComplete = waitForNextComplete(tab.id)
+      await chrome.tabs.reload(tab.id)
+    } else {
+      const sameDoc = isSameDocumentNavigation(tab.url ?? "", url)
+      waitComplete =
+        sameDoc || (tab.url === url && url === "about:blank") ? null : waitForNextComplete(tab.id)
+      await chrome.tabs.update(tab.id, { url })
+    }
     const loadedOutcome = waitComplete ? await raceWithPendingDialog(tab.id, waitComplete) : { interrupted: false, value: true }
     if (loadedOutcome.interrupted || hasPendingDialog(tab.id)) {
       const dialog = currentDialogOutcome(tab.id)
@@ -244,6 +266,7 @@ async function navigateTab(tab, params) {
       return {
         tabId: tab.id,
         url: updated.url ?? url,
+        ...(navAction ? { action: navAction } : {}),
         loaded: false,
         settled: false,
         ...(dialog ? { dialog } : {}),
@@ -259,6 +282,7 @@ async function navigateTab(tab, params) {
     return {
       tabId: tab.id,
       url: updated.url ?? url,
+      ...(navAction ? { action: navAction } : {}),
       loaded,
       settled,
       ...(dialog ? { dialog } : {}),
@@ -282,7 +306,7 @@ async function textOne(tabId, params) {
   assertNoPendingDialog(tabId)
   if (params?.settle !== false) await settlePage(tabId, { maxWaitMs: 1500 })
   if (params?.waitFor) await waitForCondition(tabId, params.waitFor)
-  return captureText(tabId)
+  return captureText(tabId, { selector: params?.selector, maxChars: params?.maxChars })
 }
 
 async function screenshotOne(tabId, params) {
@@ -376,6 +400,8 @@ async function handleRequest(method, params) {
       return withResolvedTab(params, (tab) => snapshotOne(tab.id, params))
     case "page.pointer":
       return withResolvedTab(params, (tab) => pointerAction(tab, params))
+    case "page.scroll":
+      return withResolvedTab(params, (tab) => scrollAction(tab, params, extractTarget(params)))
     case "page.key":
       return withResolvedTab(params, (tab) => keyAction(tab, params))
     case "page.upload":

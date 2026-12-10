@@ -205,6 +205,7 @@ export const TOOL_COMMANDS: Readonly<Record<string, string>> = {
   browser_group: "group",
   browser_snapshot: "snapshot",
   browser_pointer: "pointer",
+  browser_scroll: "scroll",
   browser_key: "key",
   browser_dialog: "dialog",
   browser_console: "console",

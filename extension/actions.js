@@ -7,6 +7,7 @@ import {
   runInPage,
   withClipboardLock,
 } from "./cdp.js"
+import { trySelectOption } from "./controls.js"
 import {
   assertNoPendingDialog,
   currentDialogOutcome,
@@ -307,6 +308,29 @@ async function executePointerAction(tab, params) {
     const rawClickCount = typeof params?.clickCount === "number" ? Math.round(params.clickCount) : 1
     const clickCount = Math.max(1, Math.min(3, rawClickCount))
     const shouldClick = Boolean(params?.click) || clickCount > 1
+    const hasText = typeof params?.text === "string"
+
+    if (hasText && point.target) {
+      const selectOutcome = await trySelectOption(tabId, point.target, params.text)
+      if (selectOutcome.isSelect) {
+        if (params?.waitFor && !hasPendingDialog(tabId)) {
+          await waitForCondition(tabId, params.waitFor)
+        }
+        const dialog = currentDialogOutcome(tabId)
+        const observation = dialog?.pending ? undefined : await observeTab(tabId, params?.observe)
+        return {
+          tabId,
+          x: point.x,
+          y: point.y,
+          clicked: false,
+          target: point.label,
+          value: selectOutcome.value,
+          selectedLabel: selectOutcome.label,
+          ...(dialog ? { dialog } : {}),
+          ...(observation ? { observation } : {}),
+        }
+      }
+    }
 
     let clicked = false
     let hitInfo = null
@@ -369,7 +393,6 @@ async function executePointerAction(tab, params) {
     }
 
     let value
-    const hasText = typeof params?.text === "string"
     if (params?.replace === true) {
       if (!clicked && point.target) await focusTarget(tabId, point.target)
       const selected = await selectElementContents(tabId, point.target)

@@ -13,6 +13,7 @@ export const FORWARDABLE: ReadonlySet<string> = new Set([
   "session.close",
   "page.snapshot",
   "page.pointer",
+  "page.scroll",
   "page.key",
   "page.upload",
   "page.batch",

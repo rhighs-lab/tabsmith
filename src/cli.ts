@@ -9,6 +9,7 @@ import {
   numberListFlag,
   observeFlag,
   parseArgs,
+  scrollDirectionFlag,
   stringFlag,
   usage,
   waitForFlags,
@@ -93,7 +94,13 @@ const main = async () => {
       return
     case "text":
       process.exitCode = await withTool(json, (state) =>
-        browser.text(state, tabId, { tabIds, waitFor: waitForFlags(flags), reveal }),
+        browser.text(state, tabId, {
+          tabIds,
+          selector: stringFlag(flags, "selector"),
+          maxChars: numberFlag(flags, "max-chars"),
+          waitFor: waitForFlags(flags),
+          reveal,
+        }),
       )
       return
     case "copy":
@@ -101,12 +108,21 @@ const main = async () => {
       return
     case "navigate": {
       const url = positionals[0]
-      if (url === undefined) {
-        process.exitCode = failCommand("navigate needs a URL")
+      const action =
+        flags.back === true
+          ? "back"
+          : flags.forward === true
+            ? "forward"
+            : flags.reload === true
+              ? "reload"
+              : undefined
+      if (url === undefined && action === undefined) {
+        process.exitCode = failCommand("navigate needs a URL or --back / --forward / --reload")
         return
       }
       process.exitCode = await withObservedTool(json, flags, tabId, (state) =>
         browser.navigate(state, tabId, url, {
+          action,
           dialog: dialogFlag(flags),
           dialogPrompt: stringFlag(flags, "dialog-prompt"),
           waitFor: waitForFlags(flags),
@@ -147,6 +163,21 @@ const main = async () => {
       )
       return
     }
+    case "scroll":
+      process.exitCode = await withObservedTool(json, flags, tabId, (state) =>
+        browser.scroll(state, {
+          tabId,
+          direction: scrollDirectionFlag(flags, positionals[0]),
+          amount: numberFlag(flags, "amount"),
+          ref: stringFlag(flags, "ref"),
+          selector: stringFlag(flags, "selector"),
+          intoView: flags["into-view"] === true,
+          waitFor: waitForFlags(flags),
+          observe: observeFlag(flags),
+          reveal,
+        }),
+      )
+      return
     case "key": {
       const chord = positionals[0]
       if (chord === undefined) {

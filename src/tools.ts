@@ -16,6 +16,7 @@ import type { DialogActionInput } from "./tools-inspect.ts"
 import { validateUploadFiles } from "./upload.ts"
 
 export type ObserveMode = "none" | "snapshot" | "text" | "screenshot"
+export type NavigateActionInput = "back" | "forward" | "reload"
 
 export {
   type BatchStepInput,
@@ -31,6 +32,8 @@ export {
   type DialogPolicyInput,
   dialog,
   networkLogs,
+  type ScrollDirectionInput,
+  scroll,
 } from "./tools-inspect.ts"
 export { close, open, screenshot, snapshot, text } from "./tools-read.ts"
 
@@ -221,6 +224,7 @@ export const pointer = async (
       clickCount?: number
       target?: string
       value?: string
+      selectedLabel?: string
       urlChanged?: boolean
       url?: string
       hitTarget?: boolean
@@ -236,19 +240,24 @@ export const pointer = async (
           ...raw,
           ...(raw.target === undefined ? {} : { target: redactSecrets(raw.target) }),
           ...(raw.value === undefined ? {} : { value: redactSecrets(raw.value) }),
+          ...(raw.selectedLabel === undefined
+            ? {}
+            : { selectedLabel: redactSecrets(raw.selectedLabel) }),
           ...(raw.hitElement === undefined ? {} : { hitElement: redactSecrets(raw.hitElement) }),
           ...(redactedDialog === undefined ? {} : { dialog: redactedDialog }),
           ...(raw.observation === undefined
             ? {}
             : { observation: redactObservation(raw.observation) }),
         }
-    const action = result.clicked
-      ? result.clickCount === 2
-        ? "Double-clicked"
-        : result.clickCount === 3
-          ? "Triple-clicked"
-          : "Clicked"
-      : "Moved the pointer to"
+    const action = result.selectedLabel
+      ? `Selected ${JSON.stringify(result.selectedLabel)} on`
+      : result.clicked
+        ? result.clickCount === 2
+          ? "Double-clicked"
+          : result.clickCount === 3
+            ? "Triple-clicked"
+            : "Clicked"
+        : "Moved the pointer to"
     const target = result.target ? ` — ${result.target}` : ""
     const lines = [`${action} (${result.x}, ${result.y}) on tab [${result.tabId ?? "?"}]${target}`]
     if (result.value !== undefined) {
@@ -375,6 +384,7 @@ export const navigate = async (
   tabId: number | undefined,
   url: string | undefined,
   options: {
+    readonly action?: NavigateActionInput | undefined
     readonly dialog?: DialogActionInput | undefined
     readonly dialogPrompt?: string | undefined
     readonly waitFor?: WaitForInput | undefined
@@ -386,6 +396,7 @@ export const navigate = async (
     const raw = await state.channel.request<{
       tabId?: number
       url?: string
+      action?: string
       loaded?: boolean
       settled?: boolean
       dialog?: DialogPayload
@@ -395,7 +406,8 @@ export const navigate = async (
       {
         tabId,
         ...sessionField(state),
-        url,
+        ...(url === undefined ? {} : { url }),
+        ...(options.action === undefined ? {} : { action: options.action }),
         ...(options.dialog === undefined ? {} : { dialog: options.dialog }),
         ...(options.dialogPrompt === undefined ? {} : { dialogPrompt: options.dialogPrompt }),
         ...(options.waitFor === undefined ? {} : { waitFor: options.waitFor }),
@@ -412,7 +424,11 @@ export const navigate = async (
       ...(redactedObs === undefined ? {} : { observation: redactedObs }),
     }
     const suffix = result.loaded === false ? " (still loading)" : ""
-    const lines = [`Navigated tab [${result.tabId ?? "?"}] to ${result.url ?? url ?? "?"}${suffix}`]
+    const actionLabel = result.action ?? options.action
+    const summary = actionLabel
+      ? `Navigated (${actionLabel}) tab [${result.tabId ?? "?"}] -> ${result.url ?? "?"}${suffix}`
+      : `Navigated tab [${result.tabId ?? "?"}] to ${result.url ?? url ?? "?"}${suffix}`
+    const lines = [summary]
     if (result.dialog) lines.push(formatDialogLine(result.dialog))
     return {
       content: buildObservedContent(lines.join("\n"), result.observation),

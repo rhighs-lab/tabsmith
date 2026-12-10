@@ -1,13 +1,48 @@
 import { cdp, ensureAttached, evaluate, injectedScript } from "./cdp.js"
 import { settlePage, waitForLoad } from "./settle.js"
 
-export async function captureText(tabId) {
+export async function captureText(tabId, options = {}) {
   const current = await chrome.tabs.get(tabId).catch(() => null)
-  const text = await evaluate(
-    tabId,
-    `(() => { const body = document.body; if (!body) return ""; return String(body.innerText || "").slice(0, 12000) })()`,
-  )
-  return { title: current?.title ?? "", url: current?.url ?? "", text: text ?? "" }
+  const rawMax = typeof options.maxChars === "number" && Number.isFinite(options.maxChars)
+    ? Math.round(options.maxChars)
+    : 12_000
+  const maxChars = Math.max(100, Math.min(50_000, rawMax))
+  const selector =
+    typeof options.selector === "string" && options.selector.trim().length > 0
+      ? options.selector.trim()
+      : null
+  let found
+  if (selector) {
+    const resolver = await injectedScript("resolve")
+    found = await evaluate(
+      tabId,
+      `(() => {
+        const hit = (${resolver})(${JSON.stringify({ selector })})
+        if (!hit || !hit.el) return { error: "selector not found: " + ${JSON.stringify(selector)} }
+        const full = String(hit.el.innerText ?? hit.el.textContent ?? "")
+        return { text: full.slice(0, ${maxChars}), totalLength: full.length, truncated: full.length > ${maxChars} }
+      })()`,
+    )
+    if (found?.error) throw new Error(found.error)
+  } else {
+    found = await evaluate(
+      tabId,
+      `(() => {
+        const body = document.body
+        if (!body) return { text: "", totalLength: 0, truncated: false }
+        const full = String(body.innerText || "")
+        return { text: full.slice(0, ${maxChars}), totalLength: full.length, truncated: full.length > ${maxChars} }
+      })()`,
+    )
+  }
+  return {
+    title: current?.title ?? "",
+    url: current?.url ?? "",
+    text: found?.text ?? "",
+    ...(selector ? { selector } : {}),
+    ...(typeof found?.totalLength === "number" ? { totalLength: found.totalLength } : {}),
+    ...(found?.truncated === true ? { truncated: true } : {}),
+  }
 }
 
 async function mountAnnotations(tabId, elements) {

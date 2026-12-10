@@ -75,7 +75,7 @@ const batchTargetField = z
   .describe("Element target: snapshot ref, CSS selector, visible text, or {ref, selector, text}.")
 
 const batchStepSchema = z.object({
-  kind: z.enum(["click", "type", "key", "waitFor", "navigate", "snapshot"]),
+  kind: z.enum(["click", "type", "key", "waitFor", "navigate", "snapshot", "scroll"]),
   target: batchTargetField.optional(),
   ref: z.string().optional(),
   selector: z.string().optional(),
@@ -90,6 +90,10 @@ const batchStepSchema = z.object({
   key: z.string().optional(),
   repeat: z.number().int().min(1).max(20).optional(),
   url: z.string().optional(),
+  action: z.enum(["back", "forward", "reload"]).optional(),
+  direction: z.enum(["up", "down", "left", "right", "top", "bottom"]).optional(),
+  amount: z.number().int().positive().optional(),
+  intoView: z.boolean().optional(),
   timeoutMs: z.number().int().positive().optional(),
   scope: z.string().optional(),
   filter: z.string().optional(),
@@ -261,6 +265,30 @@ export const createMcpServer = (sharedState: browser.ToolState, sessionId?: stri
   )
 
   server.registerTool(
+    "browser_scroll",
+    {
+      title: "Scroll page or container",
+      description:
+        "Scroll the viewport or a scrollable target element by direction/amount, or scroll a ref/selector into view.",
+      inputSchema: {
+        tabId: tabIdField,
+        direction: z
+          .enum(["up", "down", "left", "right", "top", "bottom"])
+          .optional()
+          .describe("Scroll direction or jump to top/bottom."),
+        amount: z.number().int().positive().optional().describe("Pixels to scroll (default 600)."),
+        ref: refField,
+        selector: selectorField,
+        intoView: z.boolean().optional().describe("Scroll the resolved ref/selector into view."),
+        waitFor: waitForField,
+        observe: observeField,
+        reveal: revealField,
+      },
+    },
+    async (input) => asResult(await browser.scroll(state, input)),
+  )
+
+  server.registerTool(
     "browser_key",
     {
       title: "Press key or chord",
@@ -396,17 +424,26 @@ export const createMcpServer = (sharedState: browser.ToolState, sessionId?: stri
     "browser_text",
     {
       title: "Read page text",
-      description: "Read visible text of one or more tabs, with secrets redacted by default.",
+      description:
+        "Read visible text of one or more tabs (optionally scoped to a CSS selector), with secrets redacted by default.",
       inputSchema: {
         tabId: tabIdField,
         tabIds: tabIdsField,
+        selector: selectorField,
+        maxChars: z
+          .number()
+          .int()
+          .min(100)
+          .max(50_000)
+          .optional()
+          .describe("Max characters to return (default 6000, max 50000)."),
         waitFor: waitForField,
         reveal: revealField,
       },
       annotations: { readOnlyHint: true },
     },
-    async ({ tabId, tabIds, waitFor, reveal }) =>
-      asResult(await browser.text(state, tabId, { tabIds, waitFor, reveal })),
+    async ({ tabId, tabIds, selector, maxChars, waitFor, reveal }) =>
+      asResult(await browser.text(state, tabId, { tabIds, selector, maxChars, waitFor, reveal })),
   )
 
   server.registerTool(
@@ -430,10 +467,18 @@ export const createMcpServer = (sharedState: browser.ToolState, sessionId?: stri
     "browser_navigate",
     {
       title: "Navigate tab",
-      description: "Load a URL in an existing tab and wait for the page to settle.",
+      description:
+        "Load a URL or perform history navigation (back, forward, reload) in an existing tab and wait for it to settle.",
       inputSchema: {
         tabId: tabIdField,
-        url: z.string().describe("URL to load. Bare domains are prefixed with https://."),
+        url: z
+          .string()
+          .optional()
+          .describe("URL to load. Bare domains are prefixed with https://."),
+        action: z
+          .enum(["back", "forward", "reload"])
+          .optional()
+          .describe("Navigate browser history instead of a URL: back, forward, or reload."),
         dialog: dialogField,
         dialogPrompt: dialogPromptField,
         waitFor: waitForField,
@@ -441,9 +486,10 @@ export const createMcpServer = (sharedState: browser.ToolState, sessionId?: stri
         reveal: revealField,
       },
     },
-    async ({ tabId, url, dialog, dialogPrompt, waitFor, observe, reveal }) =>
+    async ({ tabId, url, action, dialog, dialogPrompt, waitFor, observe, reveal }) =>
       asResult(
         await browser.navigate(state, tabId, url, {
+          action,
           dialog,
           dialogPrompt,
           waitFor,

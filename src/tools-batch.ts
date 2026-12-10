@@ -7,7 +7,14 @@ import {
   type ToolContentPart,
 } from "./format.ts"
 import { redactDialog, redactObservation, redactSecrets, redactSnapshot } from "./redact.ts"
-import type { DialogActionInput, ObserveMode, ToolResult, ToolState } from "./tools.ts"
+import type {
+  DialogActionInput,
+  NavigateActionInput,
+  ObserveMode,
+  ScrollDirectionInput,
+  ToolResult,
+  ToolState,
+} from "./tools.ts"
 
 export type BatchTargetInput =
   | string
@@ -18,7 +25,7 @@ export type BatchTargetInput =
     }
 
 export type BatchStepInput = {
-  readonly kind: "click" | "type" | "key" | "waitFor" | "navigate" | "snapshot"
+  readonly kind: "click" | "type" | "key" | "waitFor" | "navigate" | "snapshot" | "scroll"
   readonly target?: BatchTargetInput | undefined
   readonly ref?: string | undefined
   readonly selector?: string | undefined
@@ -33,6 +40,10 @@ export type BatchStepInput = {
   readonly key?: string | undefined
   readonly repeat?: number | undefined
   readonly url?: string | undefined
+  readonly action?: NavigateActionInput | undefined
+  readonly direction?: ScrollDirectionInput | undefined
+  readonly amount?: number | undefined
+  readonly intoView?: boolean | undefined
   readonly timeoutMs?: number | undefined
   readonly scope?: string | undefined
   readonly filter?: string | undefined
@@ -60,6 +71,7 @@ type BatchStepResult = {
   readonly key?: string
   readonly url?: string
   readonly count?: number
+  readonly scrollY?: number
   readonly error?: string
   readonly snapshot?: SnapshotPayload
 }
@@ -125,7 +137,9 @@ const formatBatchResult = (raw: BatchResponse, reveal: boolean): ToolResult => {
               ? step.target
               : step.count !== undefined
                 ? `${step.count} element(s)`
-                : ""
+                : step.scrollY !== undefined
+                  ? `scrollY=${step.scrollY}`
+                  : ""
     lines.push(`  [${step.index}] ${step.kind} ${status}${detail ? ` — ${detail}` : ""}`)
   }
   if (result.dialog) {
